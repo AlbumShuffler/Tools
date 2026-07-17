@@ -1,8 +1,9 @@
 module AlbumShuffler.DataRetriever.Retrievers.DreiMetaDaten
 
-open System
+open System.Net.Http
 open System.Threading.Tasks
 open AlbumShuffler.Shared
+open AlbumShuffler.DataRetriever
 open FsToolkit.ErrorHandling
 
 type Links = {
@@ -16,6 +17,7 @@ type Ids = {
     Dreimetadaten: int
     AppleMusic: string option
     Spotify: string option
+    Deezer: string option
     Bookbeat: string option
     AmazonMusic: string option
     Amazon: string option
@@ -28,6 +30,7 @@ type DreiMetadatenAlbum = {
     Links: Links
     Ids: Ids
     Unvollständig: bool option
+    Gesamtbeschreibung: string option
 }
 
 type DdfSerie = {
@@ -54,30 +57,24 @@ let private specialDdfJsonUrl = "https://dreimetadaten.de/data/Spezial.json"
 let private shortDdfJsonUrl = "https://dreimetadaten.de/data/Kurzgeschichten.json"
 [<Literal>]
 let private regularDdfKJsonUrl = "https://dreimetadaten.de/data/Kids.json"
-[<Literal>]
-let private DdfSpotifyId = "3meJIgRw7YleJrmbpbJK6S"
-[<Literal>]
-let private DdfkSpotifyId = "0vLsqW05dyLvjuKKftAEGA"
-
-let private HttpClient = new System.Net.Http.HttpClient()
 
 
-let downloadAndParse<'a> (mapper: 'a -> DreiMetadatenAlbum list) (url: string) =
+let downloadAndParse<'a> (client: HttpClient) (mapper: 'a -> DreiMetadatenAlbum list) (url: string) =
     task {
-        let! rawJson = url |> HttpClient.GetStringAsync
+        let! rawJson = url |> client.GetStringAsync
         return rawJson |> Json.deserialize<'a> |> mapper
     }
     
     
-let getAllDdfAlbums =
+let getAllDdfAlbums (client: HttpClient) =
     let mutable cache = []
     fun () ->
         task {
             try
                 if cache.IsEmpty then
-                    let! regulars = regularDdfJsonUrl |> downloadAndParse<DdfSerie> _.Serie
-                    let! specials = specialDdfJsonUrl |> downloadAndParse<DdfSpezial> _.Spezial
-                    let! shorts = shortDdfJsonUrl |> downloadAndParse<DdfShort> _.Kurzgeschichten
+                    let! regulars = regularDdfJsonUrl |> downloadAndParse<DdfSerie> client _.Serie
+                    let! specials = specialDdfJsonUrl |> downloadAndParse<DdfSpezial> client _.Spezial
+                    let! shorts = shortDdfJsonUrl |> downloadAndParse<DdfShort> client _.Kurzgeschichten
                     do cache <- regulars @ specials @ shorts
                 return cache |> Ok
             with
@@ -85,13 +82,13 @@ let getAllDdfAlbums =
         }
     
     
-let getAllDdfKAlbum =
+let getAllDdfKAlbum (client: HttpClient)  =
     let mutable cache = []
     fun () ->
         task {
             try
                 if cache.IsEmpty then
-                    let! regulars= (regularDdfKJsonUrl |> downloadAndParse<DdfKSerie> _.Kids)
+                    let! regulars= (regularDdfKJsonUrl |> downloadAndParse<DdfKSerie> client _.Kids)
                     do cache <- regulars
                 return cache |> Ok
             with
@@ -99,16 +96,23 @@ let getAllDdfKAlbum =
         }
     
     
-let albumAsContent (url: string) (album: DreiMetadatenAlbum) : Outputs.Audiobook =
+let albumAsContent (url: string) (album: DreiMetadatenAlbum) (providerId: string) : Outputs.Audiobook =
     // We do not want to put workarounds in the `Outputs.Audiobook` record so we put
     // a workaround in the id field itself. It is filled with the id of the DMD project
     // (which is later required to properly match their sqlite database) and the Spotify
     // id that is used in a later step to add images from the Spotify cdn
+    // TODO: Remove the spotify id after implementing the DMD Id service!
+    
     let id =
-        album.Ids.Spotify
-        |> Option.map (fun spotifyId -> $"%i{album.Ids.Dreimetadaten}||%s{spotifyId}")
-        |> Option.defaultWith (fun () -> failwithf $"Audiobook '%s{album.Titel}' does not have a Spotify id")
-        
+        match providerId.ToLowerInvariant() with
+        | Constants.AmazonProviderName -> album.Ids.AmazonMusic
+        | Constants.AppleProviderName -> album.Ids.AppleMusic
+        | Constants.YoutubeProviderName -> album.Ids.YouTubeMusic
+        | Constants.DeezerProviderName -> album.Ids.Deezer
+        | Constants.SpotifyProviderName -> album.Ids.Spotify
+        | _ -> None
+        |> Option.defaultWith (fun () -> failwithf $"Audiobook '%s{album.Titel}' does not have a %s{providerId} id")
+    
     let images =
         album.Links.Cover_Itunes
         |> Option.map (fun link -> [{
@@ -123,6 +127,7 @@ let albumAsContent (url: string) (album: DreiMetadatenAlbum) : Outputs.Audiobook
         Name = album.Titel
         UrlToOpen = url
         Images = images
+        Description = album.Gesamtbeschreibung
     }
     
     
@@ -153,6 +158,7 @@ let private DdfImages : Outputs.Image list = [
         Height = 160
         Width = 160 } ]
 
+
 /// <summary>
 /// Removes all items from the list that should be excluded according to the filters
 /// </summary>
@@ -166,19 +172,20 @@ let filterItems (idsToIgnore: string list) (titlesToIgnore: string list) (items:
             (not <| (titlesToIgnore |> List.exists (fun toIgnore -> album.Name.Contains(toIgnore))))
         )
 
-let retriever (source: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+
+let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     taskResult {
         let urlSelector =
             match source.ProviderId with
-            | "amazon_dmd" -> fun (a: DreiMetadatenAlbum) -> a.Links.AmazonMusic
-            | "apple_dmd" -> fun (a: DreiMetadatenAlbum) -> a.Links.AppleMusic
-            | "youtube_dmd" -> fun (a: DreiMetadatenAlbum) -> a.Links.YouTubeMusic
+            | Constants.AmazonProviderName -> fun (a: DreiMetadatenAlbum) -> a.Links.AmazonMusic
+            | Constants.AppleProviderName -> fun (a: DreiMetadatenAlbum) -> a.Links.AppleMusic
+            | Constants.YoutubeProviderName -> fun (a: DreiMetadatenAlbum) -> a.Links.YouTubeMusic
             | s -> failwithf $"The content source '%s{s}' is not supported"
 
         let! albums =
             match source.ContentId with
-            | DdfSpotifyId -> getAllDdfAlbums()
-            | DdfkSpotifyId -> getAllDdfKAlbum()
+            | Constants.DdfSpotifyId -> getAllDdfAlbums client ()
+            | Constants.DdfkSpotifyId -> getAllDdfKAlbum client ()
             | s -> failwithf $"The artist/playlist/show '%s{s}' is not supported"
             
         let completeAlbums =
@@ -186,8 +193,8 @@ let retriever (source: Inputs.Source) : Task<Result<Intermediate.Artist * Output
             
         let name, images =
             match source.ContentId with
-            | DdfSpotifyId -> "Die Drei ???", DdfImages
-            | DdfkSpotifyId -> "Die Drei ??? Kids", DdfkImages
+            | Constants.DdfSpotifyId -> "Die Drei ???", DdfImages
+            | Constants.DdfkSpotifyId -> "Die Drei ??? Kids", DdfkImages
             | s -> failwithf $"The artist/playlist/show '%s{s}' is not supported"
 
         return
@@ -197,7 +204,7 @@ let retriever (source: Inputs.Source) : Task<Result<Intermediate.Artist * Output
             |> List.choose (fun a ->
                 a
                 |> urlSelector
-                |> Option.map (fun url -> albumAsContent url a)
+                |> Option.map (fun url -> albumAsContent url a source.ProviderId)
             )
             |> (filterItems source.IgnoreIds source.ItemNameFilter)
     }

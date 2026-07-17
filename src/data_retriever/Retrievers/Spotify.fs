@@ -63,6 +63,7 @@ let mapSimpleAlbumToItemOutput (album: SimpleAlbum) : Outputs.Audiobook =
         Images = album.Images 
                 |> List.ofSeq 
                 |> List.map mapSpotifyImageToImage
+        Description = None
     }
     
 
@@ -204,6 +205,7 @@ let retrieveDataForShow (client: SpotifyClient) (source: Inputs.Source) : Task<R
                             Outputs.Audiobook.Name = episode.Name
                             Outputs.Audiobook.UrlToOpen = episode.ExternalUrls["spotify"]
                             Outputs.Audiobook.Images = episode.Images |> Seq.map mapSpotifyImageToImage |> List.ofSeq
+                            Outputs.Audiobook.Description = None
                         })
                     |> filterItems source.IgnoreIds source.ItemNameFilter
             return

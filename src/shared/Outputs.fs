@@ -30,6 +30,7 @@ type Audiobook = {
     Name: string
     UrlToOpen: string
     Images: Image list
+    Description: string option
 }
 
 

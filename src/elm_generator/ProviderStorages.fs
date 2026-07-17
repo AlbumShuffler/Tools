@@ -9,7 +9,7 @@ type TemplateData = {
 
 let createTemplateData (data: Outputs.Output list) =
     {| Providers = data |> Seq.ofList |> Seq.map _.Provider
-       Default = (data |> List.find (fun d -> d.Provider.Id = "spotify")).Provider
+       Default = (data |> List.tryFind (fun d -> d.Provider.Id = "spotify") |> Option.defaultValue data.Head).Provider
     |}
 
 let template = """

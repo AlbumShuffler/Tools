@@ -6,15 +6,25 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="Constants.fs" />
+    <Compile Include="Ids\CanonicalId.fs" />
     <Compile Include="Retrievers\RetrieverIds.fs" />
     <Compile Include="Retrievers\Retrievers.fs" />
     <Compile Include="Retrievers\DreiMetaDaten.fs" />
-    <Compile Include="Retrievers\Spotify.fs" />
+    <Compile Include="Retrievers\TkkgRetriever.fs" />
     <Compile Include="Retrievers\Amazon.fs" />
     <Compile Include="Retrievers\Apple.fs" />
     <Compile Include="Retrievers\YoutubeMusic.fs" />
+    <Compile Include="Retrievers\Spotify.fs" />
+    <Compile Include="Retrievers\SpotifyEx.fs" />
     <Compile Include="Retrievers\Deezer.fs" />
     <Compile Include="Retrievers\Tidal.fs" />
+    <Compile Include="Metadata\CanonicalIdSource.fs" />
+    <Compile Include="Metadata\DmdCanonicalIdSource.fs" />
+    <Compile Include="Metadata\TkkgWebsiteCanonicalIdSource.fs" />
+    <Compile Include="Extractors\DdfCoverImages.fs" />
+    <Compile Include="Merger\MetadataMerger.fs" />
+    <Compile Include="Merger\Metadata.fs" />
     <Compile Include="Cli.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
@@ -22,15 +32,17 @@
   <ItemGroup>
     <PackageReference Include="Argu" Version="6.2.5" />
     <PackageReference Include="FSharp.Control.TaskSeq" Version="1.1.1" />
+    <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.8" />
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
     <PackageReference Include="SpotifyAPI.Web" Version="7.4.2" />
     <PackageReference Include="SpotifyAPI.Web.Auth" Version="7.4.2" />
     <PackageReference Include="YouTubeMusicAPI" Version="3.0.8" />
-    <PackageReference Update="FsToolkit.ErrorHandling" Version="5.2.0" />
-    <PackageReference Update="FsToolkit.ErrorHandling.TaskResult" Version="4.18.0" />
-    <PackageReference Update="FSharp.SystemTextJson" Version="1.4.36" />
-    <PackageReference Update="Spectre.Console" Version="0.55.2" />
-    <PackageReference Update="Spectre.Console.Json" Version="0.55.2" />
+    <PackageReference Update="FsToolkit.ErrorHandling" />
+    <PackageReference Update="FsToolkit.ErrorHandling.TaskResult" />
+    <PackageReference Update="FSharp.SystemTextJson" />
+    <PackageReference Update="Spectre.Console" />
+    <PackageReference Update="Spectre.Console.Json" />
   </ItemGroup>
 
   <ItemGroup>

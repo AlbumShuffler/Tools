@@ -2,6 +2,7 @@
 
 open System
 open System.IO
+open System.Net.Http
 open System.Threading.Tasks
 open AlbumShuffler.Shared
 open AlbumShuffler.DataRetriever
@@ -11,7 +12,6 @@ open Spectre.Console
 
 /// <summary>
 /// Describes an intermediate product that is used in the retriever chain.
-/// Is almost the same as a part of the <see cref="Outputs.Output"/> but contains a provider id for later matching
 /// </summary>
 type IntermediateRetrieverResult = {
     Artist: Outputs.ArtistInfo
@@ -19,6 +19,13 @@ type IntermediateRetrieverResult = {
     ProviderId: string
 }
 
+
+[<CLIMutable>]
+type MetadataConfig = {
+    CanonicalIdSources: Map<string, string>
+    // TODO: Replace with some "non-DTO"
+    Merges: AlbumShuffler.DataRetriever.Merger.MetadataMerger.MergerDto list
+}
 
 /// <summary>
 /// Reads the contents of the given file.
@@ -45,88 +52,21 @@ let readFileContent (filePath: string) : Result<string, string> =
 let parseInput (json: string) : Result<Inputs.Config, string> =
     try
         let config = AlbumShuffler.Shared.Json.deserialize<Inputs.Config>(json)
+        // TODO: add a validation at some point?
         if obj.ReferenceEquals(config, null) then Error "Deserialization returned null."
         else Ok config
     with ex ->
         Error $"Failed to parse the input file: {ex.Message}"
 
 
-let mergeSpotifyImages (spotify: Outputs.Audiobook list) otherProvider (other: Outputs.Audiobook list) : Result<Outputs.Audiobook list, string list> =
-    
-    let tryMatchRegular (book: Outputs.Audiobook) : Result<Outputs.Audiobook, string> =
-        let bookId = book.Id.Split("||", StringSplitOptions.RemoveEmptyEntries ||| StringSplitOptions.TrimEntries)[1]
-        let s = spotify |> List.tryFind (fun sb -> String.Equals(sb.Id, bookId, StringComparison.InvariantCultureIgnoreCase))
-        match s with
-        | Some spotifyBook -> Ok { book with Images = spotifyBook.Images }
-        | None ->
-            // Use the fallback image given by DieDreiMetadaten (which is usually huge!)
-            if book.Images.IsEmpty then
-                Error $"Matching Spotify audiobook does not contain image data for %s{book.Name} (%s{book.Id}) (Provider: %s{otherProvider})"
-            else
-                Error $"Could not find matching regular audiobook in Spotify data for %s{book.Name} (%s{book.Id}) (Provider: %s{otherProvider})"
-    
-    let tryMatchSpecial (book: Outputs.Audiobook) : Result<Outputs.Audiobook, string> =
-        let bookName = book.Name.ToLowerInvariant()
-        match spotify |> List.tryFind _.Name.ToLowerInvariant().Contains(bookName) with
-        | Some spotifyBook -> Ok { book with Images = spotifyBook.Images }
-        | None ->
-            // Use the fallback image given by DieDreiMetadaten (which is usually huge!)
-            if book.Images.IsEmpty then
-                Error $"Matching Spotify audiobook does not contain image data for %s{book.Name} (%s{book.Id}) (Provider: %s{otherProvider})"
-            else
-                Error $"Could not find matching regular audiobook in Spotify data for %s{book.Name} (%s{book.Id}) (Provider: %s{otherProvider})"
-            
-    other
-    |> List.map (fun book ->
-        book
-        |> tryMatchRegular
-        |> Result.orElseWith (fun _ -> book |> tryMatchSpecial))
-    |> List.sequenceResultA
-    
-
-let mergeSpotifyImagesIntoDreiMetadatenStep (spotify: Outputs.Output) (otherOutput: Outputs.Output) : Result<Outputs.Output, string list> =
-    let findMatchingSpotifyBooks (artist: Outputs.ArtistInfo) =
-        spotify.Audiobooks
-        |> Seq.tryPick (fun (a, audiobooks) ->
-            if String.Equals(a.Id, artist.Id, StringComparison.InvariantCultureIgnoreCase) 
-            then Some audiobooks
-            else None)
-            
-    let processArtistBooks (artist: Outputs.ArtistInfo) (books: Outputs.Audiobook list) =
-        match findMatchingSpotifyBooks artist with
-        | Some spotifyBooks -> 
-            mergeSpotifyImages spotifyBooks otherOutput.Provider.Name books
-            |> Result.map (fun mergedBooks -> artist, mergedBooks)
-        | None -> 
-            Error [$"Could not find matching artist from Spotify for Artist '%s{artist.Name}' (Id: %s{artist.Id}) (Provider: %s{otherOutput.Provider.Name})"]
-    
-    otherOutput.Audiobooks
-    |> Seq.toList
-    |> List.map (fun (artist, audiobooks) -> processArtistBooks artist audiobooks)
-    |> List.traverseResultA id
-    |> Result.mapError (List.collect id)
-    |> Result.map (fun updatedAudiobooks -> { otherOutput with Audiobooks = updatedAudiobooks })    
-
-
-/// <summary>
-/// The DreiMetadaten retriever does not contain good images. They are either retrieved using the web archive (slow)
-/// or from the provider itself (causes lots of traffic because of high-def images).
-/// Use this function to replace the images of dmd items with images from Spotify
-/// </summary>
-let mergeSpotifyImagesIntoDreiMetadaten (outputs: Outputs.Output list) : Result<Outputs.Output list, string list> =
-    let spotifyData =
-        outputs
-        |> List.where (fun o -> String.Equals(o.Provider.Id, "spotify", StringComparison.InvariantCultureIgnoreCase))
-        |> List.exactlyOne
-    
-    let nonSpotifyData = outputs |> List.except [spotifyData]
-    let merger = mergeSpotifyImagesIntoDreiMetadatenStep spotifyData
-    
-    nonSpotifyData
-    |> List.map (fun output -> if output.Provider.Id.ToLowerInvariant().EndsWith("_dmd") then output |> merger else Ok output)
-    |> List.traverseResultA id
-    |> Result.mapError (List.collect id)
-    |> Result.map (fun r -> spotifyData :: r)
+let parseMetadataInput (json: string) : Result<MetadataConfig, string> =
+    try
+        let config = AlbumShuffler.Shared.Json.deserialize<MetadataConfig>(json)
+        // TODO: add a validation at some point?
+        if obj.ReferenceEquals(config, null) then Error "Deserialization returned null."
+        else Ok config
+    with ex ->
+        Error $"Failed to parse metadata config file: {ex.Message}"
 
 
 let operateForSingleContent (retrievers: Map<string, Retrievers.Retrievers.Retriever>) (ctx: ProgressContext) (content: Inputs.Content) =
@@ -197,20 +137,26 @@ let operate creationDate (retrievers: Map<string, Retrievers.Retrievers.Retrieve
     }
     
 
-let configureRetrievers (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig)= 
+let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig)= 
     let retrieverArray : (string * Retrievers.Retrievers.Retriever) array =
         [|
-        "amazon", Retrievers.Amazon.retriever
-        "amazon_dmd", Retrievers.DreiMetaDaten.retriever
-        "apple", Retrievers.Apple.retriever
-        "apple_dmd", Retrievers.DreiMetaDaten.retriever
-        "deezer", Retrievers.Deezer.retriever
-        "spotify", Retrievers.Spotify.retriever { ClientId = spotify.ClientId; ClientSecret = spotify.ClientSecret }
-        "tidal", Retrievers.Tidal.retriever { ClientId = tidal.ClientId; ClientSecret = tidal.ClientSecret }
-        "youtube", Retrievers.YoutubeMusic.retriever
-        "youtube_dmd", Retrievers.DreiMetaDaten.retriever
+        Constants.AmazonProviderName, Retrievers.Amazon.retriever client
+        Constants.AppleProviderName, Retrievers.Apple.retriever client
+        Constants.DeezerProviderName, Retrievers.Deezer.retriever client
+        Constants.SpotifyProviderName, Retrievers.Spotify.retriever { ClientId = spotify.ClientId; ClientSecret = spotify.ClientSecret }
+        Constants.TidalProviderName, Retrievers.Tidal.retriever client { ClientId = tidal.ClientId; ClientSecret = tidal.ClientSecret }
+        Constants.YoutubeProviderName, Retrievers.YoutubeMusic.retriever client
         |]
     retrieverArray |> Map.ofArray
+
+
+let configureCanonicalIdSources (client: HttpClient) : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
+    let metadataArray : (string * Task<Result<Metadata.CanonicalIdMatcher, string>>) array =
+        [|
+        Metadata.DmdCanonicalIdSource.identifier, Metadata.DmdCanonicalIdSource.createCanonicalIdSource client
+        Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource ()
+        |]
+    metadataArray |> Map.ofArray
 
 
 let writeToOutputFiles (outputFolder: string) (outputs: Outputs.Output list) : Result<unit, string> =
@@ -230,26 +176,137 @@ let writeToOutputFiles (outputFolder: string) (outputs: Outputs.Output list) : R
     | ex -> Error $"Failed to write output files: {ex.Message}"
     
 
+/// <summary>
+/// Validates the configured canonical ID source mappings and initializes the
+/// canonical ID matchers required for the specified artists.
+/// </summary>
+/// <param name="artistShortnames">
+/// The shortnames of the artists whose canonical ID matchers should be initialized.
+/// </param>
+/// <param name="artistToSourceMap">
+/// Maps artist shortnames to the name of the canonical ID source they use.
+/// Every source name referenced in this map must have a corresponding entry in
+/// <paramref name="canonicalIdSourceGenerators"/>, regardless of whether the
+/// artist appears in <paramref name="artistShortnames"/>.
+/// </param>
+/// <param name="canonicalIdSourceGenerators">
+/// Maps canonical ID source names to asynchronous operations that create the
+/// corresponding <see cref="Metadata.CanonicalIdMatcher"/>.
+/// </param>
+/// <returns>
+/// A task that returns:
+/// <list type="bullet">
+/// <item>
+/// <description>
+/// <c>Ok</c> containing a map from each requested artist shortname to its
+/// initialized <see cref="Metadata.CanonicalIdMatcher"/>.
+/// </description>
+/// </item>
+/// <item>
+/// <description>
+/// <c>Error</c> containing one or more validation errors if any source referenced
+/// by <paramref name="artistToSourceMap"/> has no corresponding generator, or if
+/// initializing a matcher fails.
+/// </description></item></list>
+/// </returns>
+let validateAndInitCanonicalIdSources (artistShortnames: string list) (artistToSourceMap: Map<string, string>) (canonicalIdSourceGenerators: Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>>)
+    : Task<Result<Map<string,Metadata.CanonicalIdMatcher>,string list>> =
+(*
+    Turns this data (the `artistToSourceMap` parameter):
+    ```
+        "canonicalIdSource": {
+                "ddf": "dmd",
+                "ddfk": "dmd",
+                "tkkg": "tkkg_website"
+        }
+    ```
+    into a map that is basically the same but the "dmd", "tkkg_website", ... are replaced with the actual canonical id matcher
+*)
+    let artistShortnames = artistShortnames |> List.distinct
+    let artistToSourceGenerator =
+        artistToSourceMap
+        |> Map.map (fun _ sourceName -> canonicalIdSourceGenerators |> Map.tryFind sourceName)
+    
+    // Validate the complete configuration before processing the requested artists.
+    let missingSourceGenerators =
+        artistToSourceMap
+        |> Map.values
+        |> Seq.distinct
+        |> Seq.filter (canonicalIdSourceGenerators.ContainsKey >> not)
+        |> Seq.toList
+
+    let requiredSourceGenerators =
+        artistToSourceGenerator
+        |> Map.filter (fun key _ -> artistShortnames |> List.contains key)
+        |> Map.map (fun _ v -> v.Value)
+    
+    let allSources = String.Join(", ", canonicalIdSourceGenerators |> Map.keys)
+    let allTargets = String.Join(", ", artistShortnames)
+    let applicableSourceNames = String.Join(", ", requiredSourceGenerators |> Map.toArray |> Array.map fst)
+    AnsiConsole.MarkupLine($"Shortnames of all artists: [blue]%s{allTargets}[/]")
+    AnsiConsole.MarkupLine($"Known canonical id sources: [blue]%s{allSources}[/]")
+    AnsiConsole.MarkupLine($"Applicable sources: [blue]%s{applicableSourceNames}[/]")
+    
+    task {
+        if missingSourceGenerators.IsEmpty then
+            let! results =
+                requiredSourceGenerators
+                |> Map.toArray
+                |> Array.map (fun (name, op) ->
+                    task {
+                        let! r = op
+                        return Result.map (fun matcher -> name, matcher) r
+                    })
+                |> Task.WhenAll
+            return results |> Array.sequenceResultA |> (Result.map Map.ofArray)
+        else
+            return Error [|"These source generators are missing: " + String.Join(", ", missingSourceGenerators)|]
+    } |> TaskResult.mapError List.ofArray
+    
+    
+let mergerCall (mergers: (Outputs.Output list -> Result<Outputs.Output list,string>) list) (items: Outputs.Output list) =
+    mergers
+    |> List.fold (fun acc merger -> Result.bind merger acc) (Ok items) 
+
+
 [<EntryPoint>]
 let main args =
     let writeInfo (message: string) =
-        AnsiConsole.Write message
+        AnsiConsole.Markup message
     
     let writeOk () =
         AnsiConsole.MarkupLine(" ... [green]OK[/]")
+
+    let writeWarning (message: string) =
+        do AnsiConsole.MarkupLine(" ... [yellow]ERROR[/]")
+        do AnsiConsole.WriteLine(message)
+    
+    use httpClient = new HttpClient()
+    do httpClient.DefaultRequestHeaders.UserAgent.ParseAdd(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+        "AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/137.0.0.0 Safari/537.36")
         
     (taskResult {
         do "Trying to get cli arguments" |> writeInfo
         let! config = args |> Cli.fromCliArgument |> Result.mapError List.singleton
-        let retrievers = configureRetrievers config.SpotifyConfig config.TidalConfig
+        let retrievers = configureRetrievers httpClient config.SpotifyConfig config.TidalConfig
         do writeOk ()
         
-        do "Trying to read input file" |> writeInfo
+        do "Trying to read source input file" |> writeInfo
         let! rawJson = config.InputFile |> readFileContent |> Result.mapError List.singleton
         do writeOk ()
         
-        do "Trying to parse input file" |> writeInfo
+        do "Trying to parse source input file" |> writeInfo
         let! (source : Inputs.Config) = rawJson |> parseInput |> Result.mapError List.singleton
+        do writeOk ()
+        
+        do "Trying to read metadata input file" |> writeInfo
+        let! rawJson = config.MetadataFile |> readFileContent |> Result.mapError List.singleton
+        do writeOk ()
+        
+        do "Trying to parse metadata input file" |> writeInfo
+        let! metadataConfig = rawJson |> parseMetadataInput |> Result.mapError List.singleton
         do writeOk ()
         
         do "Validating parsed input" |> writeInfo
@@ -267,16 +324,24 @@ let main args =
                 
         let! items = operation
         
-        do "Enriching DreiMetadaten data with Spotify image data" |> writeInfo
-        let! enrichedItems =
-            if items |> List.exists (fun item -> item.Provider.Id = "spotify") then items |> mergeSpotifyImagesIntoDreiMetadaten
-            else
-                printf " (skipped because no Spotify data was retrieved)"
-                items |> Ok
+        do "Getting canonical id sources" |> writeInfo
+        let! idSources =
+            validateAndInitCanonicalIdSources
+                (items |> List.collect (fun o -> o.Audiobooks |> List.map fst) |> List.map _.ShortName)
+                metadataConfig.CanonicalIdSources
+                (configureCanonicalIdSources httpClient)
+        do writeOk()
+        
+        do "Initializing metadata mergers" |> writeInfo
+        let! mergers = config.MetadataFile |> Merger.MetadataMerger.fromConfig idSources |> Result.mapError List.singleton
+        do writeOk ()
+        
+        do $"Applying [blue]%i{mergers.Length}[/] merges" |> writeInfo
+        let! merged = mergerCall mergers items |> Result.mapError List.singleton
         do writeOk ()
         
         do "Writing retrieved data to files" |> writeInfo
-        let! _ = enrichedItems |> writeToOutputFiles config.OutputFolder |> Result.mapError List.singleton
+        let! _ = merged |> writeToOutputFiles config.OutputFolder |> Result.mapError List.singleton
         do writeOk ()
         
         return 0

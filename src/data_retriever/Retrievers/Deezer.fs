@@ -185,8 +185,6 @@ type DeezerAlbumResponse = {
     Next: string option
 }
 
-let client = new HttpClient()
-
 let private imageSizeRegex = @"\b\d{2,4}x\d{2,4}\b"
 
 let mapImageFromImageUrl (sourceName: string) (imageUrl: string) : Result<Outputs.Image, string> =
@@ -269,7 +267,7 @@ let tryParseAsError (response: string) : RetrievalResults.ApiError option =
     | _ -> None
 
 
-let performRateLimitAwareRequest (url: string) : Task<RetrievalResults.RetrievalResult<string>> =
+let performRateLimitAwareRequest (client: HttpClient) (url: string) : Task<RetrievalResults.RetrievalResult<string>> =
     let maximumNumberOfRetries = 20
     let retryDelay = TimeSpan.FromSeconds(2L)
     
@@ -296,8 +294,8 @@ let performRateLimitAwareRequest (url: string) : Task<RetrievalResults.Retrieval
     step 1
     
     
-let performRateLimitAwareRequestAndDeserialize<'a> (url: string) : Task<RetrievalResults.RetrievalResult<'a>> =
-    url |> performRateLimitAwareRequest
+let performRateLimitAwareRequestAndDeserialize<'a> (client: HttpClient) (url: string) : Task<RetrievalResults.RetrievalResult<'a>> =
+    url |> (performRateLimitAwareRequest client)
         |> Task.map (fun x ->
             x |> RetrievalResults.bind (fun response ->
                 try
@@ -309,17 +307,17 @@ let performRateLimitAwareRequestAndDeserialize<'a> (url: string) : Task<Retrieva
             ))
 
 
-let retrieveArtistDetails (artistId: string) =
+let retrieveArtistDetails client (artistId: string) =
     let url = $"https://api.deezer.com/artist/{artistId}"
-    url |> performRateLimitAwareRequestAndDeserialize<DeezerArtist>
+    url |> (performRateLimitAwareRequestAndDeserialize<DeezerArtist> client)
 
 
-let retrieveAlbumDataForArtist (artistId: string) : Task<RetrievalResults.RetrievalResult<DeezerAlbum list>> =
+let retrieveAlbumDataForArtist client (artistId: string) : Task<RetrievalResults.RetrievalResult<DeezerAlbum list>> =
     let rec step (url: string option) (acc: RetrievalResults.RetrievalResult<DeezerAlbum list>) : Task<RetrievalResults.RetrievalResult<DeezerAlbum list>> =
         task {
             match url with
             | Some u ->
-                match! u |> performRateLimitAwareRequestAndDeserialize<DeezerAlbumResponse> with
+                match! u |> (performRateLimitAwareRequestAndDeserialize<DeezerAlbumResponse> client) with
                 | RetrievalResults.Response result ->
                     let newAcc = acc |> RetrievalResults.map (fun oldAcc -> result.Data @ oldAcc)
                     return! step result.Next newAcc
@@ -348,6 +346,7 @@ let mapDeezerAlbumToOutputAudiobook (album: DeezerAlbum) : Result<Outputs.Audiob
             Outputs.Audiobook.Name = album.Title
             Outputs.Audiobook.UrlToOpen = album.Link
             Outputs.Audiobook.Images = images
+            Outputs.Audiobook.Description = None
         })
     
     
@@ -363,13 +362,14 @@ let mapDeezerTrackToOutputAudiobook (track: DeezerTrack) : Result<Outputs.Audiob
             Outputs.Audiobook.Name = track.Album.Title
             Outputs.Audiobook.UrlToOpen = track.Album.Id |> albumIdToAlbumUrl
             Outputs.Audiobook.Images = images
+            Outputs.Audiobook.Description = None
         })
     
     
-let retrieveDataForArtist (artistId: string) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+let retrieveDataForArtist client (artistId: string) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     task {
-        let! artistDetailsResult = (artistId |> retrieveArtistDetails)
-        let! albumsResult = (artistId |> retrieveAlbumDataForArtist)
+        let! artistDetailsResult = (artistId |> retrieveArtistDetails client)
+        let! albumsResult = (artistId |> retrieveAlbumDataForArtist client)
 
         match artistDetailsResult, albumsResult with
         | RetrievalResults.Response artist, RetrievalResults.Response albums ->
@@ -402,17 +402,17 @@ let retrieveDataForArtist (artistId: string) : Task<Result<Intermediate.Artist *
     }
     
 
-let retrievePlaylistDetails (playlistId: string) : Task<RetrievalResults.RetrievalResult<DeezerPlaylist>> =
+let retrievePlaylistDetails client (playlistId: string) : Task<RetrievalResults.RetrievalResult<DeezerPlaylist>> =
     $"https://api.deezer.com/playlist/%s{playlistId}"
-    |> performRateLimitAwareRequestAndDeserialize<DeezerPlaylist>
+    |> performRateLimitAwareRequestAndDeserialize<DeezerPlaylist> client
     
     
-let retrieveAllPlaylistTracks (playlistId: string) : Task<RetrievalResults.RetrievalResult<DeezerTrack list>> =
+let retrieveAllPlaylistTracks client (playlistId: string) : Task<RetrievalResults.RetrievalResult<DeezerTrack list>> =
     let rec step (nextUrl: string option) (acc: RetrievalResults.RetrievalResult<DeezerTrack list>) =
         task {
             match nextUrl with
             | Some url ->
-                match! url |> performRateLimitAwareRequestAndDeserialize<DeezerTracksResponse> with
+                match! url |> performRateLimitAwareRequestAndDeserialize<DeezerTracksResponse> client with
                 | RetrievalResults.Response result ->
                     let newAcc = acc |> RetrievalResults.map (fun oldAcc -> result.Data @ oldAcc)
                     return! step result.Next newAcc
@@ -432,10 +432,10 @@ let retrieveAllPlaylistTracks (playlistId: string) : Task<RetrievalResults.Retri
     step (Some $"https://api.deezer.com/playlist/%s{playlistId}/tracks") (RetrievalResults.Response [])
     
 
-let retrieveDataForPlaylist (playlistId: string) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =   
+let retrieveDataForPlaylist client (playlistId: string) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =   
     task {
-        let playlistResult = (playlistId |> retrievePlaylistDetails).GetAwaiter().GetResult()
-        let tracksResult = (playlistId |> retrieveAllPlaylistTracks).GetAwaiter().GetResult()
+        let! playlistResult = (playlistId |> retrievePlaylistDetails client)
+        let! tracksResult = (playlistId |> retrieveAllPlaylistTracks client)
         
         match playlistResult, tracksResult with
         | RetrievalResults.Response playlist, RetrievalResults.Response tracks ->
@@ -468,11 +468,11 @@ let retrieveDataForPlaylist (playlistId: string) : Task<Result<Intermediate.Arti
     }
 
 
-let retriever (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+let retriever (client: HttpClient) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     let result =
         match s.Type with
-        | "artist" -> retrieveDataForArtist s.ContentId
-        | "playlist" -> retrieveDataForPlaylist s.ContentId
+        | "artist" -> retrieveDataForArtist client s.ContentId
+        | "playlist" -> retrieveDataForPlaylist client s.ContentId
         | other -> failwith $"The Deezer retriever does not support the content type '%s{other}'"
     result
     |> TaskResult.map (fun (artist, books) ->

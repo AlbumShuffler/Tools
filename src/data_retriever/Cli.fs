@@ -2,17 +2,23 @@ module AlbumShuffler.DataRetriever.Cli
 
 open AlbumShuffler.Shared.Outputs
 
+
+// TODO: Replace this with argu or some other library
+
+
 type private CommandLineArguments = {
     SpotifyClientId: string
     SpotifyClientSecret: string
     TidalClientId: string
     TidalClientSecret: string
     InputFile: string
+    MetadataFile: string
     OutputFolder: string
 }
 
 type GlobalConfiguration = {
     InputFile: string
+    MetadataFile: string
     OutputFolder: string
     SpotifyConfig: Retrievers.Spotify.SpotifyConfig
     TidalConfig: Retrievers.Tidal.TidalConfig
@@ -27,17 +33,18 @@ type GlobalConfiguration = {
 /// </returns>
 let private parseCommandLineArgs (args: string[]) : Result<CommandLineArguments, string> =
     match args with
-    | [| spotifyClientId; spotifyClientSecret; tidalClientId; tidalClientSecret; inputFilePath; outputPath |] -> 
+    | [| spotifyClientId; spotifyClientSecret; tidalClientId; tidalClientSecret; inputFilePath; metadataFilePath; outputPath |] -> 
         Ok { 
             SpotifyClientId = spotifyClientId
             SpotifyClientSecret = spotifyClientSecret
             TidalClientId = tidalClientId
             TidalClientSecret = tidalClientSecret
             InputFile = inputFilePath
+            MetadataFile = metadataFilePath
             OutputFolder = outputPath
         }
     | _ ->
-        Error "Required arguments: <spotify-client-id> <spotify-client-secret> <tidal-client-id> <tidal-client-secret> <input-file-path> <output-path>"
+        Error "Required arguments: <spotify-client-id> <spotify-client-secret> <tidal-client-id> <tidal-client-secret> <input-source-file-path> <input-metadata-file-path> <output-path>"
 
 
 let fromCliArgument (argv: string[]) =
@@ -46,6 +53,7 @@ let fromCliArgument (argv: string[]) =
     |> Result.map (fun arguments ->
         {
             InputFile = arguments.InputFile
+            MetadataFile = arguments.MetadataFile
             OutputFolder = arguments.OutputFolder
             SpotifyConfig = { ClientId = arguments.SpotifyClientId; ClientSecret = arguments.SpotifyClientSecret }
             TidalConfig = { ClientId = arguments.TidalClientId; ClientSecret = arguments.TidalClientSecret }

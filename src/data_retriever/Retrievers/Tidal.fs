@@ -84,12 +84,10 @@ type AccessToken = {
     ExpiresIn: int
 }
 
-let private client = new HttpClient()
-
 /// <summary>
 /// Uses the given configuration to get an access token from the api.
 /// </summary>
-let getAccessToken (config: TidalConfig) : TaskResult<AccessToken, string> = 
+let getAccessToken (client: HttpClient) (config: TidalConfig) : TaskResult<AccessToken, string> = 
     taskResult {
         try
             let credentials = $"{config.ClientId}:{config.ClientSecret}"
@@ -148,7 +146,7 @@ let addJsonBodyToRequest<'T> (request: HttpRequestMessage) (payload: 'T) : Resul
 /// <remarks>
 /// Uses a request factory instead of a request because the latter can only be sent once
 /// </remarks>
-let performRateLimitAwareRequest<'a> (requestFactory: unit -> HttpRequestMessage) : TaskResult<string, string> =
+let performRateLimitAwareRequest<'a> (client: HttpClient) (requestFactory: unit -> HttpRequestMessage) : TaskResult<string, string> =
     let maximumNumberOfRetries = 20
     let defaultRetryDelay = TimeSpan.FromSeconds(5L)
     
@@ -182,7 +180,7 @@ let performRateLimitAwareRequest<'a> (requestFactory: unit -> HttpRequestMessage
 /// <summary>
 /// Retrieves all artist information (including cover art) for the given artist
 /// </summary>
-let getArtistDetails (accessToken: AccessToken) (artistId: string) : TaskResult<Intermediate.Artist, string> =
+let getArtistDetails client (accessToken: AccessToken) (artistId: string) : TaskResult<Intermediate.Artist, string> =
     taskResult {
         let requestFactory =
             fun () -> 
@@ -191,7 +189,7 @@ let getArtistDetails (accessToken: AccessToken) (artistId: string) : TaskResult<
 
         let! response =
             requestFactory
-            |> performRateLimitAwareRequest
+            |> performRateLimitAwareRequest client
             
         return!
             match response |> Json.tryDeserialize<TidalResponseWrapper<TidalArtist, NestedProfileArt>> with
@@ -246,7 +244,7 @@ let extractAlbumPayload (doc: JsonDocument) =
 /// Retrieves all payload from a single call to the Tidal api.
 /// Includes albums as well as their cover art 
 /// </summary>
-let getPayloadForCursor (accessToken: AccessToken) (artistId: string) (maybeCursor: string option) : TaskResult<(TidalAlbumPayload list * string option), string> =
+let getPayloadForCursor client (accessToken: AccessToken) (artistId: string) (maybeCursor: string option) : TaskResult<TidalAlbumPayload list * string option, string> =
     taskResult {
         let requestFactory =
             fun () ->
@@ -257,7 +255,7 @@ let getPayloadForCursor (accessToken: AccessToken) (artistId: string) (maybeCurs
     
         let! response =
             requestFactory
-            |> performRateLimitAwareRequest
+            |> performRateLimitAwareRequest client
             
         use json = JsonDocument.Parse(response)
         let nextCursor = json |> extractNextCursor 
@@ -268,18 +266,18 @@ let getPayloadForCursor (accessToken: AccessToken) (artistId: string) (maybeCurs
 /// Repeatedly calls the Tidal api to retrieve all albums (and cover art) for a single artist.
 /// Returns the raw Tidal data, nothing is transformed
 /// </summary>   
-let rec getAllPayloadForArtistAlbums (accessToken: AccessToken) (artistId: string) (currentCursor: string option) (accumulator: TidalAlbumPayload list) : TaskResult<TidalAlbumPayload list, string> =
+let rec getAllPayloadForArtistAlbums client (accessToken: AccessToken) (artistId: string) (currentCursor: string option) (accumulator: TidalAlbumPayload list) : TaskResult<TidalAlbumPayload list, string> =
     taskResult { 
-        let! (newItems, next) = getPayloadForCursor accessToken artistId currentCursor
-        if next.IsSome then return! getAllPayloadForArtistAlbums accessToken artistId next (newItems @ accumulator)
-        else return accumulator 
+        let! newItems, next = getPayloadForCursor client accessToken artistId currentCursor
+        if next.IsSome then return! getAllPayloadForArtistAlbums client accessToken artistId next (newItems @ accumulator)
+        else return newItems @ accumulator 
     } 
            
            
 /// <summary>
 /// Splits a list into two lists based on a splitter function. The splitter must produce either a 'b or a 'c value and fail otherwise
 /// </summary>
-let separate (splitter: 'a -> ('b option * 'c option)) (items: 'a list) : ('b list * 'c list) =
+let separate (splitter: 'a -> 'b option * 'c option) (items: 'a list) : 'b list * 'c list =
     let rec step (remaining: 'a list) (bb: 'b list) (cc: 'c list) =
         match remaining with
         | [] -> (bb, cc)
@@ -305,33 +303,38 @@ let mapIntoAudiobook (album: TidalAlbum) (coverArt: TidalAlbumCoverArt) : Output
             Outputs.Audiobook.Name = album.Attributes.Title 
             Outputs.Audiobook.UrlToOpen = album.Attributes.ExternalLinks.Head.Href
             Outputs.Audiobook.Images = images 
+            Outputs.Audiobook.Description = None
         } 
                           
         
 /// <summary>
 /// Returns all audiobooks for a single artist. Includes the albums' cover art
 /// </summary> 
-let rec getArtistAlbums (accessToken: AccessToken) (artistId: string) : TaskResult<Outputs.Audiobook list, string> =
+let rec getArtistAlbums client (accessToken: AccessToken) (artistId: string) : TaskResult<Outputs.Audiobook list, string> =
     taskResult {
-        let! payload = getAllPayloadForArtistAlbums accessToken artistId None []
+        let! payload = getAllPayloadForArtistAlbums client accessToken artistId None []
         let albumsWithoutCover, coverArt =
             payload |> separate (function TidalAlbum a -> (Some a, None) | TidalAlbumCoverArt c -> (None, Some c))
     
         return
             List.zip 
-                (albumsWithoutCover |> List.sortBy (fun a -> a.Relationships.CoverArt.Data.Head.Id))
+                (albumsWithoutCover |> List.sortBy _.Relationships.CoverArt.Data.Head.Id)
                 (coverArt |> List.sortBy _.Id)
             |> List.map (fun (album, cover) -> mapIntoAudiobook album cover)
     }
 
 
-let retriever (config: TidalConfig) (s: Inputs.Source) : TaskResult<Intermediate.Artist * Outputs.Audiobook list, string> =
+let retriever (client: HttpClient) (config: TidalConfig) (s: Inputs.Source) : TaskResult<Intermediate.Artist * Outputs.Audiobook list, string> =
     taskResult {
         if String.Equals(s.Type, "artist", StringComparison.InvariantCultureIgnoreCase) = false then
             return failwith $"The Tidal retriever only supports artists and not '%s{s.Type}'"
         else
-            let! accessToken = config |> getAccessToken
-            let! artist = getArtistDetails accessToken s.ContentId
-            let! albums = getArtistAlbums accessToken s.ContentId
-            return (artist, albums)
+            let! accessToken = config |> getAccessToken client
+            let! artist = s.ContentId |> getArtistDetails client accessToken
+            let! albums = s.ContentId |> getArtistAlbums client accessToken
+            let filtered =
+                albums
+                |> List.where (fun book -> not <| (s.IgnoreIds |> List.contains book.Id))
+                |> List.where (fun book -> not <| (s.ItemNameFilter |> List.exists (fun toIgnore -> book.Name.ToLowerInvariant().Contains(toIgnore.ToLowerInvariant()))))
+            return (artist, filtered)
     }

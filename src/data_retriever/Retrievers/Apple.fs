@@ -1,7 +1,16 @@
 module AlbumShuffler.DataRetriever.Retrievers.Apple
 
 open System.Threading.Tasks
+open System.Net.Http
 open AlbumShuffler.Shared
+open AlbumShuffler.DataRetriever
 
-let retriever (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
-    Task.FromResult(Ok ({ Id = "not implemented"; Images = []; Name = "not implemented" }, List.empty<Outputs.Audiobook>))
+let retriever (client: HttpClient) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+    if not <| System.String.Equals(s.ProviderId, Constants.AppleProviderName, System.StringComparison.InvariantCultureIgnoreCase) then
+        failwith $"Apple provider was given a non-Apple source, got '%s{s.ProviderId}' instead"
+
+    match s.ContentId with
+    | Constants.DdfSpotifyId
+    | Constants.DdfkSpotifyId -> DreiMetaDaten.retriever client s
+    | Constants.TkkgSpotifyId -> TkkgRetriever.retriever client s
+    | _ -> failwith $"Provider %s{s.ProviderId} does not support any other content than DDF, DDFK & TKKG. Got '%s{s.ContentId}' instead"
