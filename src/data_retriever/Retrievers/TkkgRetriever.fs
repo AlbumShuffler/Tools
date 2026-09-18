@@ -18,12 +18,13 @@ open AlbumShuffler.DataRetriever
     - links for Amazon Music & Apple Music
 *)
 
+
 type TkkgMetadata = {
     Title: string
     Number: int option 
     Description: string
-    AppleLink: string option
     AmazonLink: string option
+    AppleLink: string option
     SpotifyLink: string option
     DeezerLink: string option
 }
@@ -92,37 +93,7 @@ let tryParseTkkg (title: string option) (number: int option) (description: strin
           SpotifyLink = spotify } |> Ok
 
 
-let tryGetLinksFromLinkfire (client: HttpClient) (url: string) =
-    let extractLinkFromPlayNowNode (node: HtmlNode) : string =
-        let container =
-            node.SelectSingleNode("./ancestor::div[contains(@class, 'music-service-list__content')][1]")
-        let img =
-            container.SelectSingleNode(".//img")
-        img.GetAttributeValue("longdesc", "")
-    
-    task {
-        let! raw = url |> client.GetStringAsync
-        let doc = HtmlDocument() 
-        do doc.LoadHtml(raw)
-
-        // lnk.to has an unknown rate limit so we wait after each request
-        do! Task.Delay(5000)
-        
-        let nodes =
-            doc
-                .DocumentNode
-                .SelectNodes(".//span[@data-test='music-service-item-button-label']")
-        
-        return 
-            if nodes |> isNull then []
-            else 
-                nodes
-                |> Seq.map extractLinkFromPlayNowNode 
-                |> List.ofSeq 
-    }
- 
-         
-let tryGetLinksFromDetailsNode (client: HttpClient) (node: HtmlNode) =
+let tryGetLinksFromDetailsNode playwright (node: HtmlNode) =
     task { 
         match node.SelectSingleNode("//span[normalize-space(.)='Jetzt anhören']") with
         | null -> 
@@ -138,17 +109,18 @@ let tryGetLinksFromDetailsNode (client: HttpClient) (node: HtmlNode) =
         | n ->
             let href = n.ParentNode.GetAttributeValue("href", null)
             if isNull href then return failwith "The page contains a 'Jetzt hören' button but we could not extract the link"
-            else 
-                return! (href |> (tryGetLinksFromLinkfire client))
+            else
+                do! Task.Delay(2500)
+                return! (href |> (Linkfire.getLinks playwright))
     } 
 
 
-let tryParseNode (client: HttpClient) (node: HtmlNode) =
+let tryParseNode playwright (node: HtmlNode) =
     task { 
         let title = node |> tryGetChildNode ".//h3" 
         let number = node |> tryGetChildNode ".//h4" |> Option.bind tryGetThreeDigitNumber
         let description = node |> tryGetChildNode ".//h5[normalize-space(text())='Inhalt']/following-sibling::p[1]"
-        let! links = node |> tryGetLinksFromDetailsNode client
+        let! links = node |> tryGetLinksFromDetailsNode playwright
         return tryParseTkkg title number description links
     } 
 
@@ -184,7 +156,7 @@ Inner exception:
     }
 
 
-let rec private step (client: HttpClient) index acc (errors: string list) =
+let rec private step (client: HttpClient) playwright index acc (errors: string list) =
     let download = tryGetString client
     taskResult {
         let! page = $"https://www.tkkg.de/produkte/hoerspiele?page=%i{index}" |> download 0
@@ -202,18 +174,18 @@ let rec private step (client: HttpClient) index acc (errors: string list) =
         else
             let! mapped =
                 nodes
-                |> List.map (tryParseNode client)
+                |> List.map (tryParseNode playwright)
                 |> Array.ofList
                 |> Task.WhenAll
                 |> Task.map List.ofArray
 
             match mapped |> List.sequenceResultA with
-            | Ok metadata -> return! step client (index + 1) (metadata @ acc) errors
-            | Error additionalErrors -> return! step client (index + 1) acc (additionalErrors @ errors)
+            | Ok metadata -> return! step client playwright (index + 1) (metadata @ acc) errors
+            | Error additionalErrors -> return! step client playwright (index + 1) acc (additionalErrors @ errors)
     }
 
-let parseTkkgPage (client: HttpClient) : unit -> Task<Result<TkkgMetadata list, string list>> =
-    let once = lazy (step client 0 [] [])
+let parseTkkgPage (client: HttpClient) playwright : unit -> Task<Result<TkkgMetadata list, string list>> =
+    let once = lazy (step client playwright 0 [] [])
     fun () -> once.Value
 
 
@@ -347,13 +319,26 @@ let mapTkkgMetadataToAudiobook (source: Inputs.Source) (meta: TkkgMetadata) : Re
 
 
 /// <summary>
+/// Creates a playwright browser instance (chromium)
+/// </summary>
+let initializePlaywright () =
+    task {
+        do Microsoft.Playwright.Program.Main([|"install"|]) |> ignore
+        let! playwright = Microsoft.Playwright.Playwright.CreateAsync ()
+        return! playwright.Chromium.LaunchAsync ()
+    }
+
+
+/// <summary>
 /// Retrieves all TKKG data from the official TKKG web presence
 /// </summary>
 let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     taskResult {
+        let! playwright = initializePlaywright ()
+
         let! metadata =
             ()
-            |> parseTkkgPage client
+            |> parseTkkgPage client playwright
             |> TaskResult.mapError (fun errors -> String.Join(Environment.NewLine, errors))
 
         let! audiobooks =
@@ -371,10 +356,10 @@ let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Interme
 /// <summary>
 /// Gets a list of all ids, grouped by audiobook
 /// </summary>
-let idCollection (client: HttpClient) (source: Inputs.Source) =
+let idCollection (client: HttpClient) playwright (source: Inputs.Source) =
     taskResult {
         if source.ContentId <> Constants.TkkgSpotifyId then return! Error ["Can only create an id-collection for TKKG data"]
         else
-            let! metadata = () |> parseTkkgPage client
+            let! metadata = () |> parseTkkgPage client playwright
             return metadata |> List.map parseTkkgIdsFromMetadata   
     }

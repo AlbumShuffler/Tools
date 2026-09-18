@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\data_retriever\AlbumShuffler.DataRetriever.fsproj" />
+    <ProjectReference Include="..\..\src\linkfire_service\AlbumShuffler.LinkfireService.fsproj" />
     <ProjectReference Include="..\..\src\shared\AlbumShuffler.Shared.fsproj" />
   </ItemGroup>
 
