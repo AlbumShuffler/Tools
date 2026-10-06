@@ -1,16 +1,19 @@
-module AlbumShuffler.DataRetriever.Retrievers.Apple
+module KassettenWechsler.DataRetriever.Retrievers.Apple
 
 open System.Threading.Tasks
 open System.Net.Http
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 
-let retriever (client: HttpClient) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+let retriever (client: HttpClient) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     if not <| System.String.Equals(s.ProviderId, Constants.AppleProviderName, System.StringComparison.InvariantCultureIgnoreCase) then
         failwith $"Apple provider was given a non-Apple source, got '%s{s.ProviderId}' instead"
 
     match s.ContentId with
     | Constants.DdfSpotifyId
     | Constants.DdfkSpotifyId -> DreiMetaDaten.retriever client s
-    | Constants.TkkgSpotifyId -> TkkgRetriever.retriever client s
+    | Constants.TkkgSpotifyId ->
+        TkkgRetriever.retrieve Ids.ProviderUrlIds.ProviderKind.AppleMusic tkkg s
+        |> Result.map (fun (artist, books) -> artist, AudiobookFilter.applySourceFilters s books)
+        |> Task.FromResult
     | _ -> failwith $"Provider %s{s.ProviderId} does not support any other content than DDF, DDFK & TKKG. Got '%s{s.ContentId}' instead"

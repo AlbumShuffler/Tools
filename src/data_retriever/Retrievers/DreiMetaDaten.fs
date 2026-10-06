@@ -1,9 +1,9 @@
-module AlbumShuffler.DataRetriever.Retrievers.DreiMetaDaten
+module KassettenWechsler.DataRetriever.Retrievers.DreiMetaDaten
 
 open System.Net.Http
 open System.Threading.Tasks
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 open FsToolkit.ErrorHandling
 
 type Links = {
@@ -159,20 +159,6 @@ let private DdfImages : Outputs.Image list = [
         Width = 160 } ]
 
 
-/// <summary>
-/// Removes all items from the list that should be excluded according to the filters
-/// </summary>
-/// <param name="idsToIgnore">Ids to discard</param>
-/// <param name="titlesToIgnore">List of strings, each item that contains any of the strings in its name will be removed</param>
-/// <param name="items">Items to filter</param>
-let filterItems (idsToIgnore: string list) (titlesToIgnore: string list) (items: Outputs.Audiobook list) =
-    items
-    |> List.where (fun album ->
-            (idsToIgnore |> List.contains album.Id = false) &&
-            (not <| (titlesToIgnore |> List.exists (fun toIgnore -> album.Name.Contains(toIgnore))))
-        )
-
-
 let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     taskResult {
         let urlSelector =
@@ -206,5 +192,5 @@ let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Interme
                 |> urlSelector
                 |> Option.map (fun url -> albumAsContent url a source.ProviderId)
             )
-            |> (filterItems source.IgnoreIds source.ItemNameFilter)
+            |> AudiobookFilter.applySourceFilters source
     }

@@ -4,8 +4,8 @@ open System
 open System.IO
 open System.Net.Http
 open System.Threading.Tasks
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 open FsToolkit.ErrorHandling
 open Spectre.Console
 
@@ -24,7 +24,7 @@ type IntermediateRetrieverResult = {
 type MetadataConfig = {
     CanonicalIdSources: Map<string, string>
     // TODO: Replace with some "non-DTO"
-    Merges: AlbumShuffler.DataRetriever.Merger.MetadataMerger.MergerDto list
+    Merges: KassettenWechsler.DataRetriever.Merger.MetadataMerger.MergerDto list
 }
 
 /// <summary>
@@ -51,7 +51,7 @@ let readFileContent (filePath: string) : Result<string, string> =
 /// </returns>
 let parseInput (json: string) : Result<Inputs.Config, string> =
     try
-        let config = AlbumShuffler.Shared.Json.deserialize<Inputs.Config>(json)
+        let config = KassettenWechsler.Shared.Json.deserialize<Inputs.Config>(json)
         // TODO: add a validation at some point?
         if obj.ReferenceEquals(config, null) then Error "Deserialization returned null."
         else Ok config
@@ -61,7 +61,7 @@ let parseInput (json: string) : Result<Inputs.Config, string> =
 
 let parseMetadataInput (json: string) : Result<MetadataConfig, string> =
     try
-        let config = AlbumShuffler.Shared.Json.deserialize<MetadataConfig>(json)
+        let config = KassettenWechsler.Shared.Json.deserialize<MetadataConfig>(json)
         // TODO: add a validation at some point?
         if obj.ReferenceEquals(config, null) then Error "Deserialization returned null."
         else Ok config
@@ -137,24 +137,68 @@ let operate creationDate (retrievers: Map<string, Retrievers.Retrievers.Retrieve
     }
     
 
-let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig)= 
+let environmentLookup (name: string) : string option =
+    Environment.GetEnvironmentVariable name |> Option.ofObj
+
+
+/// <summary>
+/// Reads the TKKG records file when the input has TKKG content. Any failure stops the run before a retriever is called.
+/// </summary>
+let loadTkkgRecordsWith (lookup: string -> string option) (client: HttpClient) (config: Inputs.Config) : Task<Result<Snapshot.TkkgSnapshot.TkkgRecord list option, string list>> =
+    taskResult {
+        if Snapshot.SnapshotConfig.needsTkkgSnapshot config then
+            let! githubSource = Snapshot.SnapshotConfig.load lookup
+            let! json = Snapshot.GitHubContents.fetchRecordsFile client githubSource |> TaskResult.mapError List.singleton
+            let! records = Snapshot.TkkgSnapshot.decode json
+            return Some records
+        else
+            return None
+    }
+
+
+/// <summary>
+/// Fails on conflicting TKKG provider ids before any retriever runs. The check covers the whole snapshot, not the output artists.
+/// </summary>
+let checkTkkgCanonicalIds (records: Snapshot.TkkgSnapshot.TkkgRecord list option) : Result<unit, string list> =
+    match records with
+    | None -> Ok ()
+    | Some records ->
+        Metadata.TkkgWebsiteCanonicalIdSource.buildMatcher records
+        |> Result.map ignore
+        |> Result.mapError List.singleton
+
+
+let loadTkkgRecords (client: HttpClient) (config: Inputs.Config) = loadTkkgRecordsWith environmentLookup client config
+
+/// Loads the TKKG snapshot, checks it, and only then runs the step that needs it. A failed check never reaches the step.
+let loadCheckThenRun
+    (load: unit -> Task<Result<Snapshot.TkkgSnapshot.TkkgRecord list option, string list>>)
+    (run: Snapshot.TkkgSnapshot.TkkgRecord list option -> Task<Result<'a, string list>>)
+    : Task<Result<'a, string list>> =
+    taskResult {
+        let! records = load ()
+        let! _ = checkTkkgCanonicalIds records
+        return! run records
+    }
+
+let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) =
     let retrieverArray : (string * Retrievers.Retrievers.Retriever) array =
         [|
-        Constants.AmazonProviderName, Retrievers.Amazon.retriever client
-        Constants.AppleProviderName, Retrievers.Apple.retriever client
+        Constants.AmazonProviderName, Retrievers.Amazon.retriever client tkkg
+        Constants.AppleProviderName, Retrievers.Apple.retriever client tkkg
         Constants.DeezerProviderName, Retrievers.Deezer.retriever client
         Constants.SpotifyProviderName, Retrievers.Spotify.retriever { ClientId = spotify.ClientId; ClientSecret = spotify.ClientSecret }
         Constants.TidalProviderName, Retrievers.Tidal.retriever client { ClientId = tidal.ClientId; ClientSecret = tidal.ClientSecret }
-        Constants.YoutubeProviderName, Retrievers.YoutubeMusic.retriever client
+        Constants.YoutubeProviderName, Retrievers.YoutubeMusic.retriever client tkkg
         |]
     retrieverArray |> Map.ofArray
 
 
-let configureCanonicalIdSources (client: HttpClient) : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
+let configureCanonicalIdSources (client: HttpClient) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
     let metadataArray : (string * Task<Result<Metadata.CanonicalIdMatcher, string>>) array =
         [|
         Metadata.DmdCanonicalIdSource.identifier, Metadata.DmdCanonicalIdSource.createCanonicalIdSource client
-        Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource ()
+        Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource tkkg
         |]
     metadataArray |> Map.ofArray
 
@@ -169,7 +213,7 @@ let writeToOutputFiles (outputFolder: string) (outputs: Outputs.Output list) : R
         outputs
         |> List.iter (fun output ->
             let filePath = Path.Combine(outputFolder, $"{output.Provider.Id}.json")
-            let serialized = AlbumShuffler.Shared.Json.serialize output
+            let serialized = KassettenWechsler.Shared.Json.serialize output
             File.WriteAllText(filePath, serialized))
         Ok ()
     with
@@ -290,7 +334,6 @@ let main args =
     (taskResult {
         do "Trying to get cli arguments" |> writeInfo
         let! config = args |> Cli.fromCliArgument |> Result.mapError List.singleton
-        let retrievers = configureRetrievers httpClient config.SpotifyConfig config.TidalConfig
         do writeOk ()
         
         do "Trying to read source input file" |> writeInfo
@@ -312,24 +355,32 @@ let main args =
         do "Validating parsed input" |> writeInfo
         let! _ = match source |> Inputs.validateConfig with Some error -> Error [error] | _ -> Ok ()
         do writeOk ()
-        
-        // We want the creation time to be the same for all files so we define it here
-        let creationDate = DateTime.Now
-        let operation =
-            AnsiConsole.Progress()
-                .AutoClear(false)
-                .HideCompleted(false)
-                .Columns([|TaskDescriptionColumn() :> ProgressColumn; SpinnerColumn() :> ProgressColumn; ElapsedTimeColumn() :> ProgressColumn|])
-                .StartAsync<Result<Outputs.Output list, string list>>(fun ctx -> (operate creationDate retrievers ctx source))
-                
-        let! items = operation
+
+        let tkkgNeeded = Snapshot.SnapshotConfig.needsTkkgSnapshot source
+        if tkkgNeeded then writeInfo "Loading TKKG records"
+        let! items, tkkgSnapshot =
+            loadCheckThenRun
+                (fun () -> loadTkkgRecords httpClient source)
+                (fun tkkgRecords ->
+                    if tkkgNeeded then writeOk ()
+                    let tkkgSnapshot = tkkgRecords |> Option.map Ok |> Option.defaultValue (Error "TKKG snapshot not loaded: input has no TKKG content")
+                    let retrievers = configureRetrievers httpClient config.SpotifyConfig config.TidalConfig tkkgSnapshot
+
+                    // We want the creation time to be the same for all files so we define it here
+                    let creationDate = DateTime.Now
+                    AnsiConsole.Progress()
+                        .AutoClear(false)
+                        .HideCompleted(false)
+                        .Columns([|TaskDescriptionColumn() :> ProgressColumn; SpinnerColumn() :> ProgressColumn; ElapsedTimeColumn() :> ProgressColumn|])
+                        .StartAsync<Result<Outputs.Output list, string list>>(fun ctx -> (operate creationDate retrievers ctx source))
+                    |> TaskResult.map (fun items -> items, tkkgSnapshot))
         
         do "Getting canonical id sources" |> writeInfo
         let! idSources =
             validateAndInitCanonicalIdSources
                 (items |> List.collect (fun o -> o.Audiobooks |> List.map fst) |> List.map _.ShortName)
                 metadataConfig.CanonicalIdSources
-                (configureCanonicalIdSources httpClient)
+                (configureCanonicalIdSources httpClient tkkgSnapshot)
         do writeOk()
         
         do "Initializing metadata mergers" |> writeInfo
