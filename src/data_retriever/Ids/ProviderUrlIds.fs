@@ -32,9 +32,8 @@ let displayName (kind: ProviderKind) : string =
     | ProviderKind.Deezer -> "Deezer"
     | ProviderKind.YoutubeMusic -> "YouTube Music"
 
-let private isAsciiDigit (c: char) = c >= '0' && c <= '9'
 let private isAsciiAlphaNumeric (c: char) = Char.IsAsciiLetterOrDigit c
-let private isAllDigits (value: string) = value.Length > 0 && Seq.forall isAsciiDigit value
+let private isAllDigits (value: string) = value.Length > 0 && Seq.forall Char.IsAsciiDigit value
 
 let private youtubeBrowseIdPattern = Regex(@"\AMPREb_[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant)
 
