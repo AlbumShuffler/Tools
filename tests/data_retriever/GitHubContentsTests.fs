@@ -83,12 +83,12 @@ let ``path segments and ref are escaped`` () =
 [<Fact>]
 let ``404 names the path, ref and repo`` () =
     let _, _, result = fetch (fun () -> reply HttpStatusCode.NotFound "") config
-    errorOf result |> should equal "records file 'data/records.json' not found on ref 'main' in repo 'owner/lnkto'"
+    errorOf result |> should equal "records file 'data/records.json' not found on ref 'main' in repo 'owner/lnkto' (404): the file does not exist, or the token has no read access to the repository"
 
 [<Fact>]
 let ``401 and 403 are mapped without the token`` () =
     let _, _, unauthorized = fetch (fun () -> reply HttpStatusCode.Unauthorized "") config
-    errorOf unauthorized |> should equal "GitHub rejected the token (401)"
+    errorOf unauthorized |> should equal "GitHub rejected the token (401): it is expired or revoked"
     let _, _, forbidden = fetch (fun () -> reply HttpStatusCode.Forbidden "") config
     errorOf forbidden |> should equal "GitHub refused the request (403): token lacks read access to the repository, or rate limit reached"
 

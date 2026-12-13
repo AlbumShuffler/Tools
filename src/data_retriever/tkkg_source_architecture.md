@@ -1,7 +1,8 @@
 # TKKG Source: Snapshot-Based Retrieval — Architecture
 
-**Version:** 0.1 (draft for implementer)
+**Version:** 0.2
 **Status:** Contract for implementation. Decisions marked `[Accepted]` are the user's; `[Proposed]` are mine and bind the engineer unless the user objects; `[Open]` items are in §14.
+**Changes in 0.2:** token variable renamed to `LINKFIRE_DATA_RETRIEVAL` (TS-32, supersedes the token name in TS-02); 401/404 messages aligned with the consumer spec (§4.1); deployment wiring in the Albums workflow and the executable name (§16, TS-33, TS-34); OQ-5 added.
 **Depends on:** lnkto `src/new_spec.md` v0.1 (§2 record schema, §2.1 providers, §2.2 stored-file validation, §3.1 invariants), lnkto `src/implementation_architecture.md` v0.1 (ADR-25, ADR-32).
 **Scope:** `tools/src/data_retriever` only. Spotify, Deezer and Tidal API paths are not changed beyond the shared filter helper (§6).
 **Working tree:** the tools repo has unrelated uncommitted changes. Touch only the files named here.
@@ -134,8 +135,8 @@ Response handling:
 | 200, body is not valid JSON, is not an object, or `type`, `encoding` or `content` is missing or not a string | `Error "GitHub returned an unexpected response for the records file"` |
 | 200, `content` is not valid base64 | `Error "records file is not valid base64"` |
 | 200, decoded bytes are not valid UTF-8 | `Error "records file is not valid UTF-8"` |
-| 404 | `Error "records file '<path>' not found on ref '<ref>' in repo '<repo>'"` |
-| 401 | `Error "GitHub rejected the token (401)"` |
+| 404 | `Error "records file '<path>' not found on ref '<ref>' in repo '<repo>' (404): the file does not exist, or the token has no read access to the repository"` (GitHub answers 404, not 403, for a private repo the token cannot see) |
+| 401 | `Error "GitHub rejected the token (401): it is expired or revoked"` |
 | 403 | `Error "GitHub refused the request (403): token lacks read access to the repository, or rate limit reached"` |
 | other status | `Error "GitHub returned HTTP <code>"` |
 | `HttpRequestException`, `TaskCanceledException` (timeout) or any other exception not handled above | `Error "GitHub request failed: <exception type name>"` |
@@ -200,8 +201,8 @@ type GitHubSource = { Token: SecretToken; Repo: string; Path: string; Ref: strin
 
 | Variable | Required | Default | Validation |
 |----------|----------|---------|------------|
-| `LINKFIRE_GITHUB_TOKEN` | yes, when the gate is on | none | non-blank. Fine-grained PAT, read-only "Contents" on the lnkto repo only |
-| `LINKFIRE_GITHUB_REPO` | yes, when the gate is on | none | `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` (`owner/name`), and neither owner nor name is `.` or `..` (a dot-segment is normalised by .NET to another path) |
+| `LINKFIRE_DATA_RETRIEVAL` | yes, when the gate is on | none | non-blank. Fine-grained PAT named `LINKFIRE_DATA_RETRIEVAL`, read-only "Contents" on the linkfire-data repo only. The variable has the same name as the PAT and the Albums secret (TS-32). `LINKFIRE_GITHUB_TOKEN` is no longer read |
+| `LINKFIRE_GITHUB_REPO` | yes, when the gate is on | none (no hardcoded repo) | `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` (`owner/name`), and neither owner nor name is `.` or `..` (a dot-segment is normalised by .NET to another path). Production value `AlbumShuffler/linkfire-data`, supplied by the Albums repo variable (§16) |
 | `LINKFIRE_GITHUB_PATH` | no | `data/records.json` (same as lnkto `GITHUB_PATH`) | no leading `/`, no `..` segment, chars `[A-Za-z0-9._/-]` |
 | `LINKFIRE_GITHUB_REF` | no | `main` (same as lnkto `GITHUB_REF`) | non-blank, chars `[A-Za-z0-9._/-]`, no `..` |
 
@@ -230,7 +231,7 @@ Justification:
 - A silent skip would drop TKKG audiobooks from Amazon/Apple output, or ship TKKG output without descriptions. Both are silent data loss.
 - The existing pipeline already turns any retriever `Error` into a whole-run failure (`operate` uses `List.sequenceTaskResultA`). A "TKKG-only" failure would therefore be a whole-run failure, just later and after Spotify API calls have consumed rate limit. Failing early costs nothing.
 
-Error text: `"TKKG source needs LINKFIRE_GITHUB_TOKEN and LINKFIRE_GITHUB_REPO because the input contains TKKG content; missing: LINKFIRE_GITHUB_TOKEN"`.
+Error text: `"TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO because the input contains TKKG content; missing: LINKFIRE_DATA_RETRIEVAL"`.
 
 Exit code: 1, through the existing `TaskResult.defaultWith` in `main`.
 
@@ -508,7 +509,7 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | ID | Decision | Status | Note |
 |----|----------|--------|------|
 | TS-01 | The TKKG retriever stops scraping tkkg.de and Linkfire. It reads lnkto's records file from the private GitHub repo with a read-only PAT. | Accepted | User decision 1 |
-| TS-02 | Config comes from env vars: `LINKFIRE_GITHUB_TOKEN`, `LINKFIRE_GITHUB_REPO`. Positional CLI arguments do not change | Accepted | User decision 2 |
+| TS-02 | Config comes from env vars: token variable (name per TS-32), `LINKFIRE_GITHUB_REPO`. Positional CLI arguments do not change | Accepted; token name superseded by TS-32 | User decision 2 |
 | TS-03 | Optional `LINKFIRE_GITHUB_PATH` (default `data/records.json`) and `LINKFIRE_GITHUB_REF` (default `main`), same defaults as lnkto | Proposed | User asked for proposals |
 | TS-04 | Unresolved records (null provider field) are silently skipped. They are absent from that provider's output | Accepted | User decision 4 |
 | TS-05 | The snapshot is validated with lnkto §2.2 rules (restated in §4.2) plus RecordCodec invariants. Any violation fails the run | Accepted | User decision 3 |
@@ -546,6 +547,7 @@ Each question lists what it blocks and my recommendation. Engineer may start all
 | OQ-2 | Tidal coverage. lnkto has no Tidal field, so TKKG-derived Tidal books get no description. Accept, or add `tidal_url` to lnkto? | Nothing in this design. Affects expectations for Tidal output only | Accept for this version. Adding a Tidal field is a lnkto spec change (§2 and §2.1), owned by the user |
 | OQ-3 | Name filter case sensitivity. TKKG Amazon/Apple now inherit the case-sensitive Spotify/DDF semantics, while Deezer and Tidal are case-insensitive. Acceptable? | Nothing; it changes only matching for `ItemNameFilter` entries whose casing differs | Accept. If the user wants uniform behaviour, that is a separate change touching Deezer and Tidal, which are out of scope here |
 | OQ-4 | Amazon `…/artists/{x}/albums/{id}` gives `{id}`. The rule takes the segment after the `albums` marker even inside an artist path. | Nothing. Accepted by the user's decision | Keep as is. The id is still the album id; the artist path does not change what is extracted. Revisit only if Amazon records contain such links and the user objects |
+| OQ-5 | Decoder strictness. Today one invalid record fails the whole run (TS-05). The linkfire-data consumer spec suggests skipping invalid records instead. Keep fail-the-run, or skip and report? Owner: user | A future change to TS-05 and §4.2. Nothing in v0.2: the live file (142 records) decodes with zero violations | No change in v0.2. Decide before lnkto adds fields or relaxes its own validation |
 
 No other open items. Everything else in this document is decided or proposed.
 
@@ -632,3 +634,39 @@ No live YouTube request in tests.
 ### 15.8 Open items
 
 No new open items for the tools. The lnkto open questions OQ-Y1 to OQ-Y5 (`src/youtube_music_design.md` §10) apply. OQ-Y1 (query dropped) affects only the stored form, so the consumer rule in §15.2 already accepts it.
+
+---
+
+## 16. Deployment: Albums workflow
+
+**Status:** `[Accepted]` env wiring (user decisions); `[Proposed]` executable name (TS-33).
+
+The Albums repo (`album-data`, `.github/workflows/update.yml`) downloads `data-retriever-linux-x64.tar.gz` from a Tools release (`download_scripts_net`, tag = manual input > `vars.TOOLS_VERSION` > latest tag) and runs the binary on a self-hosted runner.
+
+### 16.1 Environment of the "Retrieve current data from providers" step
+
+| Variable | Source | Note |
+|----------|--------|------|
+| `LINKFIRE_DATA_RETRIEVAL` | `${{ secrets.LINKFIRE_DATA_RETRIEVAL }}` | Only this step gets it. Never echoed |
+| `LINKFIRE_GITHUB_REPO` | `${{ vars.LINKFIRE_GITHUB_REPO }}` | Not hardcoded in the workflow. Value `AlbumShuffler/linkfire-data` |
+| `LINKFIRE_GITHUB_PATH`, `LINKFIRE_GITHUB_REF` | not set | Defaults `data/records.json`, `main` (§5.1). Setting them to an empty string is an error (TS-26), so do not add them as `${{ vars.X }}` placeholders |
+
+### 16.2 Executable name (TS-33)
+
+Decision: the workflow calls **`./KassettenWechsler.DataRetriever` only**. No fallback to `./AlbumShuffler.DataRetriever`, and no `<AssemblyName>` override to keep the old name.
+
+Rationale: every release that still has the old name scrapes Linkfire and fails on the current input with HTTP 403, and it does not read `LINKFIRE_DATA_RETRIEVAL`. A fallback would only let the workflow start a binary that is known to fail. Pinning such a release is not a working rollback, so supporting both names buys nothing.
+
+Cost: the workflow cannot run a release older than the first `KassettenWechsler` release. If it does (pinned `TOOLS_VERSION`, or the change is merged before that release exists), the step fails at once with "No such file or directory" (exit 127). That is a loud failure and is acceptable.
+
+Order (one-way for the Albums run): tag and release Tools first, then merge the Albums change. A push to Albums `main` triggers the workflow.
+
+Would change if: a release with the old name has to stay runnable, e.g. TKKG is removed from the input and an old release becomes a real rollback target. Then add a two-line fallback (run whichever of the two binaries exists).
+
+### 16.3 ADR log additions
+
+| ID | Decision | Status | Note |
+|----|----------|--------|------|
+| TS-32 | The token env var is `LINKFIRE_DATA_RETRIEVAL`, the same name as the PAT and the Albums secret. `LINKFIRE_GITHUB_TOKEN` is not read, with no alias. Supersedes the token name in TS-02 | Accepted | User decision 1 (v0.2) |
+| TS-33 | Albums calls `./KassettenWechsler.DataRetriever` only; Tools releases before the rename are not supported by the workflow | Proposed | §16.2 |
+| TS-34 | Albums passes `LINKFIRE_GITHUB_REPO` from `vars.LINKFIRE_GITHUB_REPO` and the token from `secrets.LINKFIRE_DATA_RETRIEVAL` to the retrieve step only; path and ref are left unset | Accepted | User decisions 2, 3 (v0.2) |

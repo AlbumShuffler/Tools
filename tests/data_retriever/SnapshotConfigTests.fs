@@ -11,7 +11,7 @@ let private lookupOf (pairs: (string * string) list) (name: string) : string opt
     pairs |> List.tryFind (fun (k, _) -> k = name) |> Option.map snd
 
 let private token = "ghp_super_secret_value"
-let private requiredPairs = [ "LINKFIRE_GITHUB_TOKEN", token; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]
+let private requiredPairs = [ "LINKFIRE_DATA_RETRIEVAL", token; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]
 
 let private errorsOf (result: Result<SnapshotConfig.GitHubSource, string list>) =
     match result with
@@ -41,22 +41,27 @@ let ``explicit path and ref are used`` () =
 let ``a missing token is reported by name and the message does not contain any value`` () =
     let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]))
     let text = String.Join("\n", errors)
-    text.Contains("LINKFIRE_GITHUB_TOKEN") |> should equal true
-    text.Contains("missing: LINKFIRE_GITHUB_TOKEN") |> should equal true
+    text.Contains("LINKFIRE_DATA_RETRIEVAL") |> should equal true
+    text.Contains("missing: LINKFIRE_DATA_RETRIEVAL") |> should equal true
+
+[<Fact>]
+let ``the old token variable is not read`` () =
+    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", token; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]))
+    String.Join("\n", errors).Contains("missing: LINKFIRE_DATA_RETRIEVAL") |> should equal true
 
 [<Fact>]
 let ``a missing repo is reported by name`` () =
-    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", token ]))
+    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_DATA_RETRIEVAL", token ]))
     String.Join("\n", errors).Contains("missing: LINKFIRE_GITHUB_REPO") |> should equal true
 
 [<Fact>]
 let ``a blank token counts as missing`` () =
-    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", "   "; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]))
-    String.Join("\n", errors).Contains("missing: LINKFIRE_GITHUB_TOKEN") |> should equal true
+    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_DATA_RETRIEVAL", "   "; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]))
+    String.Join("\n", errors).Contains("missing: LINKFIRE_DATA_RETRIEVAL") |> should equal true
 
 [<Fact>]
 let ``a repo that is not owner slash name is rejected`` () =
-    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", token; "LINKFIRE_GITHUB_REPO", "owner" ]))
+    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_DATA_RETRIEVAL", token; "LINKFIRE_GITHUB_REPO", "owner" ]))
     errors |> should equal [ "LINKFIRE_GITHUB_REPO must have the form owner/name" ]
 
 [<Theory>]
@@ -65,12 +70,12 @@ let ``a repo that is not owner slash name is rejected`` () =
 [<InlineData("./name")>]
 [<InlineData("owner/.")>]
 let ``a repo whose owner or name is a dot segment is rejected`` (repo: string) =
-    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", token; "LINKFIRE_GITHUB_REPO", repo ]))
+    let errors = errorsOf (SnapshotConfig.load (lookupOf [ "LINKFIRE_DATA_RETRIEVAL", token; "LINKFIRE_GITHUB_REPO", repo ]))
     errors |> should equal [ "LINKFIRE_GITHUB_REPO must not contain a '.' or '..' segment" ]
 
 [<Fact>]
 let ``a repo whose name only starts with dots is accepted`` () =
-    let config = SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", token; "LINKFIRE_GITHUB_REPO", "owner/..lnkto" ]) |> okOf
+    let config = SnapshotConfig.load (lookupOf [ "LINKFIRE_DATA_RETRIEVAL", token; "LINKFIRE_GITHUB_REPO", "owner/..lnkto" ]) |> okOf
     config.Repo |> should equal "owner/..lnkto"
 
 [<Theory>]
@@ -141,5 +146,5 @@ let ``the gate is off when the input has no tkkg content`` () =
 
 [<Fact>]
 let ``a trailing newline in the token is trimmed before use`` () =
-    let config = SnapshotConfig.load (lookupOf [ "LINKFIRE_GITHUB_TOKEN", token + "\n"; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]) |> okOf
+    let config = SnapshotConfig.load (lookupOf [ "LINKFIRE_DATA_RETRIEVAL", token + "\n"; "LINKFIRE_GITHUB_REPO", "owner/lnkto" ]) |> okOf
     config.Token.Value |> should equal token

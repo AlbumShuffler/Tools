@@ -17,7 +17,7 @@ type GitHubSource = {
     Ref: string
 }
 
-let private tokenVariable = "LINKFIRE_GITHUB_TOKEN"
+let private tokenVariable = "LINKFIRE_DATA_RETRIEVAL"
 let private repoVariable = "LINKFIRE_GITHUB_REPO"
 let private pathVariable = "LINKFIRE_GITHUB_PATH"
 let private refVariable = "LINKFIRE_GITHUB_REF"

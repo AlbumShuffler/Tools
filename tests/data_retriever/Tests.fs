@@ -149,7 +149,7 @@ let ``a run with tkkg content and no github settings fails before any http call`
     let result = Program.loadTkkgRecordsWith lookup client config |> fun t -> t.GetAwaiter().GetResult()
     match result with
     | Error errors ->
-        String.Join("\n", errors).Contains("LINKFIRE_GITHUB_TOKEN") |> should equal true
+        String.Join("\n", errors).Contains("LINKFIRE_DATA_RETRIEVAL") |> should equal true
     | other -> failwith $"unexpected result: %A{other}"
     (lookups.Value > 0) |> should equal true
     handler.Calls |> should equal 0

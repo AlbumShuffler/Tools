@@ -26,9 +26,9 @@ let private buildRequest (config: SnapshotConfig.GitHubSource) : HttpRequestMess
 
 let private statusError (config: SnapshotConfig.GitHubSource) (status: HttpStatusCode) : Result<string, string> =
     match int status with
-    | 401 -> Error "GitHub rejected the token (401)"
+    | 401 -> Error "GitHub rejected the token (401): it is expired or revoked"
     | 403 -> Error "GitHub refused the request (403): token lacks read access to the repository, or rate limit reached"
-    | 404 -> Error $"records file '%s{config.Path}' not found on ref '%s{config.Ref}' in repo '%s{config.Repo}'"
+    | 404 -> Error $"records file '%s{config.Path}' not found on ref '%s{config.Ref}' in repo '%s{config.Repo}' (404): the file does not exist, or the token has no read access to the repository"
     | code -> Error $"GitHub returned HTTP %i{code}"
 
 let private contentFields (body: string) : Result<string * string, string> =

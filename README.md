@@ -147,15 +147,21 @@ itemNameFilter: Items retrieved from this provider with any of these strings in 
 #### Update data
 To generate new album data run the following command:
 ```
-./AlbumShuffler.DataRetriever $SPOTIFY_CLIENT_ID $SPOTIFY_CLIENT_SECRET $INPUT_FILE $OUTPUT_DIR
+./KassettenWechsler.DataRetriever $SPOTIFY_CLIENT_ID $SPOTIFY_CLIENT_SECRET $TIDAL_CLIENT_ID $TIDAL_CLIENT_SECRET $INPUT_FILE $METADATA_FILE $OUTPUT_DIR
 ```
 Running the app will remove the given output folder and recreate it to make sure its empty.
+
+If the input contains TKKG content, the TKKG records are read from the linkfire-data repository and these environment variables are needed:
+
+- `LINKFIRE_DATA_RETRIEVAL` (required, secret): a fine-grained GitHub token with read-only access to the repository contents.
+- `LINKFIRE_GITHUB_REPO` (required): the repository as `owner/name`, e.g. `AlbumShuffler/linkfire-data`.
+- `LINKFIRE_GITHUB_PATH` (optional, default `data/records.json`) and `LINKFIRE_GITHUB_REF` (optional, default `main`). If set, they must not be blank.
 
 ## Generating Elm source files
 The second step is to create Elm sources from the retrieved data. These files are required to build the Elm app so this step needs to be done before you try to build the web app :)
 ```
-./AlbumShuffler.ElmGenerator $INPUT_DIR $OUTPUT_DIR
+./KassettenWechsler.ElmGenerator $INPUT_DIR $OUTPUT_DIR
 ```
 The first parameter is the path to the directory that you used as output in the previous step. The output directy is the `src` folder of the Elm app.
 
-See the [frontend repository](https://github.com/AlbumShuffler/Frontend) for instructions how to build it.
+See the [frontend repository](https://github.com/KassettenWechsler/Frontend) for instructions how to build it.
