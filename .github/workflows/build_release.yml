@@ -16,10 +16,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
 
       - name: Set up .NET 10.0
-        uses: actions/setup-dotnet@v3
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '10.0'
 
@@ -44,7 +44,7 @@ jobs:
           tree
 
       - name: Upload build artifacts [data-retriever]
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: publish-data-retriever-${{ matrix.os }}
           path: src/data_retriever/publish/data-retriever-${{ matrix.os }}.tar.gz  # Upload the .tar.gz file for this platform
@@ -64,7 +64,7 @@ jobs:
           tree
 
       - name: Upload build artifacts [data-retriever]
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: publish-elm-generator-${{ matrix.os }}
           path: src/elm_generator/publish/elm-generator-${{ matrix.os }}.tar.gz  # Upload the .tar.gz file for this platform
@@ -76,57 +76,57 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
 
       # ------ DATA RETRIEVER ------
       - name: Download build artifacts (Windows)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-data-retriever-win-x64  # Download the Windows artifact
 
       - name: Download build artifacts (Linux x64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-data-retriever-linux-x64  # Download the Linux x64 artifact
 
       - name: Download build artifacts (Linux ARM64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-data-retriever-linux-arm64  # Download the Linux ARM64 artifact
 
       - name: Download build artifacts (macOS x64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-data-retriever-osx-x64  # Download the macOS x64 artifact
 
       - name: Download build artifacts (macOS ARM64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-data-retriever-osx-arm64  # Download the macOS ARM64 artifact
           
       # ------ ELM GENERATOR ------
       - name: Download build artifacts (Windows)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-elm-generator-win-x64  # Download the Windows artifact
 
       - name: Download build artifacts (Linux x64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-elm-generator-linux-x64  # Download the Linux x64 artifact
 
       - name: Download build artifacts (Linux ARM64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-elm-generator-linux-arm64  # Download the Linux ARM64 artifact
 
       - name: Download build artifacts (macOS x64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-elm-generator-osx-x64  # Download the macOS x64 artifact
 
       - name: Download build artifacts (macOS ARM64)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: publish-elm-generator-osx-arm64  # Download the macOS ARM64 artifact
           
@@ -136,7 +136,7 @@ jobs:
           tree
 
       - name: Create a GitHub release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             data-retriever-win-x64.tar.gz
