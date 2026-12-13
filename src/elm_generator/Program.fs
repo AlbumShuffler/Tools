@@ -1,7 +1,7 @@
 ﻿
 open System
-open AlbumShuffler.ElmGenerator
-open AlbumShuffler.Shared
+open KassettenWechsler.ElmGenerator
+open KassettenWechsler.Shared
 open FsToolkit.ErrorHandling
 open Scriban
 open Scriban.Runtime

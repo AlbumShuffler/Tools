@@ -1,4 +1,4 @@
-module AlbumShuffler.Shared.Records
+module KassettenWechsler.Shared.Records
 
 open System.Reflection
 open Microsoft.FSharp.Reflection

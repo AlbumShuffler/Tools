@@ -1,4 +1,4 @@
-module AlbumShuffler.DataRetriever.Retrievers.Tidal
+module KassettenWechsler.DataRetriever.Retrievers.Tidal
 
 open System
 open System.Net.Http
@@ -6,7 +6,7 @@ open System.Text.Json
 open System.Text.Json.Serialization
 open System.Threading.Tasks
 open System.Text
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 open FsToolkit.ErrorHandling
 
 
@@ -197,7 +197,7 @@ let getArtistDetails client (accessToken: AccessToken) (artistId: string) : Task
                 let images = 
                     p.Included 
                     |> Option.map List.exactlyOne 
-                    |> Option.map (fun profileArt -> profileArt.Attributes.Files |> List.map (fun i -> { AlbumShuffler.Shared.Outputs.Image.Width = i.Meta.Width; AlbumShuffler.Shared.Outputs.Image.Height = i.Meta.Height; AlbumShuffler.Shared.Outputs.Image.Url = i.Href })) 
+                    |> Option.map (fun profileArt -> profileArt.Attributes.Files |> List.map (fun i -> { KassettenWechsler.Shared.Outputs.Image.Width = i.Meta.Width; KassettenWechsler.Shared.Outputs.Image.Height = i.Meta.Height; KassettenWechsler.Shared.Outputs.Image.Url = i.Href })) 
                     |> Option.defaultValue [] 
                 Ok { Intermediate.Artist.Name = p.Data.Attributes.Name; Intermediate.Id = p.Data.Id; Intermediate.Images = images }
             | Error e -> Error e

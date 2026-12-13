@@ -1,4 +1,4 @@
-module AlbumShuffler.DataRetriever.Retrievers.SpotifyEx
+module KassettenWechsler.DataRetriever.Retrievers.SpotifyEx
 
 open System
 open System.Collections.Generic
@@ -7,7 +7,7 @@ open System.Text
 open System.Text.Json.Serialization
 open System.Threading.Tasks
 open FsToolkit.ErrorHandling
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 type SpotifyConfig = {
     ClientId: string

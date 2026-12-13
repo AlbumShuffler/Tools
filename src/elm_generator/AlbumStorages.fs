@@ -1,7 +1,7 @@
-module AlbumShuffler.ElmGenerator.AlbumStorages
+module KassettenWechsler.ElmGenerator.AlbumStorages
 
 open System
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 open Scriban
 
 type UnwrappedAudiobook = {

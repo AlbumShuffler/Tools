@@ -1,8 +1,8 @@
-module AlbumShuffler.DreiMetadaten.Matcher
+module KassettenWechsler.DreiMetadaten.Matcher
 
 open System
 open FsToolkit.ErrorHandling
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 /// <summary>
 /// Map with known name differences between Deezer and DMD. DMD is the key, Deezer is the value.

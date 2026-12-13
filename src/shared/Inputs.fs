@@ -1,4 +1,4 @@
-module AlbumShuffler.Shared.Inputs
+module KassettenWechsler.Shared.Inputs
 
 open System
 

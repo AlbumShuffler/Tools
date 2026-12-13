@@ -1,4 +1,4 @@
-module AlbumShuffler.DreiMetadaten.Sql
+module KassettenWechsler.DreiMetadaten.Sql
 
 open System
 open Microsoft.Data.Sqlite

@@ -1,4 +1,4 @@
-namespace AlbumShuffler.DataRetriever.Ids
+namespace KassettenWechsler.DataRetriever.Ids
 
 type CanonicalId = CanonicalId of int
 

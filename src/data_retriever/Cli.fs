@@ -1,6 +1,6 @@
-module AlbumShuffler.DataRetriever.Cli
+module KassettenWechsler.DataRetriever.Cli
 
-open AlbumShuffler.Shared.Outputs
+open KassettenWechsler.Shared.Outputs
 
 
 // TODO: Replace this with argu or some other library

@@ -1,4 +1,4 @@
-module AlbumShuffler.Shared.ContentTypes
+module KassettenWechsler.Shared.ContentTypes
 
 type ContentType
     = Artist

@@ -1,4 +1,4 @@
-module AlbumShuffler.DataRetriever.Retrievers.RetrieverIds
+module KassettenWechsler.DataRetriever.Retrievers.RetrieverIds
 
 
 type RetrieverId = RetrieverId of string

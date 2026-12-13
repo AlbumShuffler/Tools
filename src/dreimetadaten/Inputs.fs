@@ -1,7 +1,7 @@
-module AlbumShuffler.DreiMetadaten.Inputs
+module KassettenWechsler.DreiMetadaten.Inputs
 
 open System
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 /// <summary>
 /// Reads a previously created output file containing Deezer data

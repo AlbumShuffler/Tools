@@ -1,8 +1,8 @@
-module AlbumShuffler.DataRetriever.Extractors.DdfCoverImages
+module KassettenWechsler.DataRetriever.Extractors.DdfCoverImages
 
 open System
-open AlbumShuffler.DataRetriever
-open AlbumShuffler.Shared
+open KassettenWechsler.DataRetriever
+open KassettenWechsler.Shared
 open FsToolkit.ErrorHandling
 
 
