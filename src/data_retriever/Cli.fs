@@ -26,10 +26,11 @@ type GlobalConfiguration = {
 
 
 /// <summary>
-/// Interprets the given arguments as the four required parameters: client id, client secret, input file, output directory.
+/// Interprets the given arguments as the seven required parameters: Spotify client id, Spotify client secret,
+/// Tidal client id, Tidal client secret, input file, metadata file, output directory.
 /// </summary>
 /// <returns>
-/// Result.Ok if there are four parameters, Result.Error otherwise
+/// Result.Ok if there are seven parameters, Result.Error otherwise
 /// </returns>
 let private parseCommandLineArgs (args: string[]) : Result<CommandLineArguments, string> =
     match args with
