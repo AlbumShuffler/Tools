@@ -130,3 +130,13 @@ let ``youtube rejects the playlist form, http, lookalike hosts, bad ids and extr
     extractId ProviderKind.YoutubeMusic "https://music.youtube.com/browse/MPREb_abc/extra" |> should equal None
     extractId ProviderKind.YoutubeMusic "https://music.youtube.com/browse/UC123" |> should equal None
     extractId ProviderKind.YoutubeMusic "https://music.youtube.com/browse/MPREb_ab%24c" |> should equal None
+
+[<Fact>]
+let ``apple accepts an album id without a country code but not the slug form without one`` () =
+    extractId ProviderKind.AppleMusic "https://music.apple.com/album/1234567890" |> should equal (Some "1234567890")
+    extractId ProviderKind.AppleMusic "https://music.apple.com/album/some-title/1234567890" |> should equal None
+    extractId ProviderKind.AppleMusic "https://music.apple.com/album/0123" |> should equal None
+
+[<Fact>]
+let ``legacy itunes link with a doubled id prefix is rejected`` () =
+    extractId ProviderKind.AppleMusic "https://geo.itunes.apple.com/de/album/idid1245097655" |> should equal None

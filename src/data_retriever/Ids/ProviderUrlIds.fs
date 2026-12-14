@@ -50,10 +50,12 @@ let private isValidId (kind: ProviderKind) (candidate: string) : bool =
 
 let private isCountryCode (segment: string) = segment.Length = 2 && Seq.forall Char.IsAsciiLetter segment
 
-/// Apple album links: /{cc}/album/{id} or /{cc}/album/{slug}/{id}. The marker must sit directly after the country code.
+/// Apple album links: /album/{id}, /{cc}/album/{id} or /{cc}/album/{slug}/{id}. The marker must sit directly after the country code,
+/// or start the path; the slug form needs the country code (D2).
 /// A numeric slug is rejected: it is an album id in the slug position, so a second numeric segment is a track or a foreign form.
 let private appleAlbumCandidate (segments: string[]) : string option =
     match segments with
+    | [| "album"; id |] -> Some id
     | [| cc; "album"; id |] when isCountryCode cc -> Some id
     | [| cc; "album"; slug; id |] when isCountryCode cc && not (isAllDigits slug) -> Some id
     | _ -> None
