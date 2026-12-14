@@ -1,4 +1,4 @@
-module KassettenWechsler.DataRetriever.Snapshot.GitHubContents
+module KassettenWechsler.DataRetriever.Retrievers.Tkkg.GitHubContents
 
 open System
 open System.Net

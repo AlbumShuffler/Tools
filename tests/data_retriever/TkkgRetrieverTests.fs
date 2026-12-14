@@ -8,7 +8,7 @@ open KassettenWechsler.Shared
 open KassettenWechsler.DataRetriever
 open KassettenWechsler.DataRetriever.Ids
 open KassettenWechsler.DataRetriever.Retrievers
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 let private tkkgRecord (number: int) (spotify: string option) (apple: string option) (amazon: string option) : TkkgSnapshot.TkkgRecord =
     { Number = number

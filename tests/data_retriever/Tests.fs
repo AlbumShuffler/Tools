@@ -40,7 +40,7 @@ let ``initRequiredCanonicalIdSources`` () =
     | Error e ->
         failwith (String.Join(" || ", e))
 
-let private record (number: int) (deezer: string) : Snapshot.TkkgSnapshot.TkkgRecord =
+let private record (number: int) (deezer: string) : Retrievers.Tkkg.TkkgSnapshot.TkkgRecord =
     { Number = number
       Title = $"TKKG Folge %i{number}"
       Description = "Beschreibung"
@@ -64,7 +64,7 @@ let ``a conflicting tkkg snapshot fails the startup check and no snapshot passes
 [<Fact>]
 let ``a conflicting tkkg snapshot makes the operate step never run`` () =
     let operateCalls = ref 0
-    let operate (_: Snapshot.TkkgSnapshot.TkkgRecord list option) =
+    let operate (_: Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option) =
         operateCalls.Value <- operateCalls.Value + 1
         Task.FromResult<Result<int, string list>>(Ok 1)
     let result =
@@ -77,10 +77,10 @@ let ``a conflicting tkkg snapshot makes the operate step never run`` () =
 
 [<Fact>]
 let ``a valid or absent tkkg snapshot runs the operate step exactly once with that snapshot`` () =
-    let runWith (snapshot: Snapshot.TkkgSnapshot.TkkgRecord list option) =
+    let runWith (snapshot: Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option) =
         let operateCalls = ref 0
         let seen = ref None
-        let operate (records: Snapshot.TkkgSnapshot.TkkgRecord list option) =
+        let operate (records: Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option) =
             operateCalls.Value <- operateCalls.Value + 1
             seen.Value <- Some records
             Task.FromResult<Result<int, string list>>(Ok 1)

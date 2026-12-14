@@ -45,7 +45,7 @@ main: parse CLI -> read+parse input -> read+parse metadata -> validate input
 
 | Stage | Change | Where |
 |-------|--------|-------|
-| S0 Load | NEW | `Program.fs` calls `Snapshot/*` modules; only I/O in the TKKG path |
+| S0 Load | NEW | `Program.fs` calls `Retrievers/Tkkg/*` modules; only I/O in the TKKG path |
 | S1 Retrieve | REWRITE (scraping replaced by pure mapping) | `Retrievers/TkkgRetriever.fs`; dispatch in `Amazon.fs`, `Apple.fs` |
 | S2 Filter | Shared helper; new call for TKKG | `Retrievers/AudiobookFilter.fs` (NEW); `Spotify.fs`, `DreiMetaDaten.fs`, `Amazon.fs`, `Apple.fs` |
 | S3 Enrich | Stub replaced | `Metadata/TkkgWebsiteCanonicalIdSource.fs`; wiring in `Program.fs` `configureCanonicalIdSources` |
@@ -71,9 +71,9 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 | 5 | `Retrievers/Retrievers.fs` | `Retrievers.Retrievers` | Unchanged (`Retriever` type) | P | unchanged |
 | 6 | `Retrievers/AudiobookFilter.fs` | `Retrievers.AudiobookFilter` | Shared filter helper (§6) | P | NEW |
 | 7 | `Retrievers/DreiMetaDaten.fs` | | Drop local `filterItems`; call shared helper | P/I/O (existing) | changed |
-| 8 | `Snapshot/SnapshotConfig.fs` | `Snapshot.SnapshotConfig` | Env-var config parse and `SecretToken` (§5) | P | NEW |
-| 9 | `Snapshot/TkkgSnapshot.fs` | `Snapshot.TkkgSnapshot` | `TkkgRecord`, strict `decode` (§4.2), `providerUrl` accessor | P | NEW |
-| 10 | `Snapshot/GitHubContents.fs` | `Snapshot.GitHubContents` | Contents API GET, base64 decode (§4.1) | I/O (thin) | NEW |
+| 8 | `Retrievers/Tkkg/SnapshotConfig.fs` | `Retrievers.Tkkg.SnapshotConfig` | Env-var config parse and `SecretToken` (§5) | P | NEW |
+| 9 | `Retrievers/Tkkg/GitHubContents.fs` | `Retrievers.Tkkg.GitHubContents` | Contents API GET, base64 decode (§4.1) | I/O (thin) | NEW |
+| 10 | `Retrievers/Tkkg/TkkgSnapshot.fs` | `Retrievers.Tkkg.TkkgSnapshot` | `TkkgRecord`, strict `decode` (§4.2), `providerUrl` accessor | P | NEW |
 | 11 | `Retrievers/TkkgRetriever.fs` | `Retrievers.TkkgRetriever` | Pure record → Audiobook mapping for Amazon/Apple; `createPredefinedTkkgArtist` kept | P | REWRITTEN (scraper removed) |
 | 12 | `Retrievers/Amazon.fs` | | New `tkkg` parameter; TKKG branch = retrieve + filter | P/I/O (existing) | changed |
 | 13 | `Retrievers/Apple.fs` | | Same as Amazon | P/I/O (existing) | changed |
@@ -89,12 +89,12 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 ### 3.2 `KassettenWechsler.DataRetriever.fsproj` edits
 
 - Remove `<Compile Include="Retrievers\Linkfire.fs" />`.
-- Add, before `Retrievers\DreiMetaDaten.fs`: `Ids\ProviderUrlIds.fs`, `Retrievers\AudiobookFilter.fs`. Note `Ids\ProviderUrlIds.fs` must be before any `Snapshot\*`. Place it right after `Ids\CanonicalId.fs`. Place `AudiobookFilter.fs` right after `Retrievers\Retrievers.fs`.
-- Add, after `Retrievers\DreiMetaDaten.fs` and before `Retrievers\TkkgRetriever.fs`: `Snapshot\SnapshotConfig.fs`, `Snapshot\TkkgSnapshot.fs`, `Snapshot\GitHubContents.fs`.
+- Add, before `Retrievers\DreiMetaDaten.fs`: `Ids\ProviderUrlIds.fs`, `Retrievers\AudiobookFilter.fs`. Note `Ids\ProviderUrlIds.fs` must be before any `Retrievers\Tkkg\*`. Place it right after `Ids\CanonicalId.fs`. Place `AudiobookFilter.fs` right after `Retrievers\Retrievers.fs`.
+- Add, after `Retrievers\DreiMetaDaten.fs` and before `Retrievers\TkkgRetriever.fs`: `Retrievers\Tkkg\SnapshotConfig.fs`, `Retrievers\Tkkg\GitHubContents.fs`, `Retrievers\Tkkg\TkkgSnapshot.fs`. (Moved from `Snapshot/` by plan v1.0 step 2, D5.)
 - `Retrievers\TkkgRetriever.fs` stays where it is (after the Snapshot files).
 - Remove `PackageReference Microsoft.Playwright` and `PackageReference HtmlAgilityPack` (§10).
 
-Resulting compile order (`[Proposed]`): Constants → Ids/CanonicalId → Ids/ProviderUrlIds → Retrievers/RetrieverIds → Retrievers/Retrievers → Retrievers/AudiobookFilter → Retrievers/DreiMetaDaten → Snapshot/SnapshotConfig → Snapshot/TkkgSnapshot → Snapshot/GitHubContents → Retrievers/TkkgRetriever → Retrievers/Amazon → Retrievers/Apple → Retrievers/YoutubeMusic → Retrievers/Spotify → Retrievers/SpotifyEx → Retrievers/Deezer → Retrievers/Tidal → Metadata/CanonicalIdSource → Metadata/DmdCanonicalIdSource → Metadata/TkkgWebsiteCanonicalIdSource → Extractors/DdfCoverImages → Merger/MetadataMerger → Merger/Metadata → Cli → Program.
+Resulting compile order (`[Proposed]`): Constants → Ids/CanonicalId → Ids/ProviderUrlIds → Retrievers/RetrieverIds → Retrievers/Retrievers → Retrievers/AudiobookFilter → Retrievers/DreiMetaDaten → Retrievers/Tkkg/SnapshotConfig → Retrievers/Tkkg/GitHubContents → Retrievers/Tkkg/TkkgSnapshot → Retrievers/TkkgRetriever → Retrievers/Amazon → Retrievers/Apple → Retrievers/YoutubeMusic → Retrievers/Spotify → Retrievers/SpotifyEx → Retrievers/Deezer → Retrievers/Tidal → Metadata/CanonicalIdSource → Metadata/DmdCanonicalIdSource → Metadata/TkkgWebsiteCanonicalIdSource → Extractors/DdfCoverImages → Merger/MetadataMerger → Merger/Metadata → Cli → Program.
 
 Shared project (`src/shared`): no change.
 
@@ -102,7 +102,7 @@ Shared project (`src/shared`): no change.
 
 ## 4. Snapshot reader
 
-### 4.1 GitHub read (`Snapshot/GitHubContents.fs`, I/O)
+### 4.1 GitHub read (`Retrievers/Tkkg/GitHubContents.fs`, I/O)
 
 `[Proposed]` signature:
 
@@ -145,10 +145,10 @@ Decode: strip all whitespace from `content` (GitHub inserts newlines), `Convert.
 
 Never log or include in an error: the token, the `Authorization` header, the response body.
 
-### 4.2 Record type and strict decode (`Snapshot/TkkgSnapshot.fs`, P)
+### 4.2 Record type and strict decode (`Retrievers/Tkkg/TkkgSnapshot.fs`, P)
 
 ```fsharp
-module KassettenWechsler.DataRetriever.Snapshot.TkkgSnapshot
+module KassettenWechsler.DataRetriever.Retrievers.Tkkg.TkkgSnapshot
 
 type TkkgRecord = {
     Number         : int
@@ -175,7 +175,7 @@ val providerUrl : ProviderUrlIds.ProviderKind -> TkkgRecord -> string option
 Validation rules (the lnkto §2.2 rules, restated; each violation is one error string naming the record index and, when known, its `number`):
 
 1. Top level is a JSON array. `[]` is valid.
-2. Each element is an object containing all ten keys: `number`, `title`, `description`, `linkfire_url`, `spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url`, `last_checked`. A missing key is invalid. (The implemented set is `decodeRecord` in `Snapshot/TkkgSnapshot.fs`. lnkto's `youtube_list_id`, §15.2, is not one of them.)
+2. Each element is an object containing all ten keys: `number`, `title`, `description`, `linkfire_url`, `spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url`, `last_checked`. A missing key is invalid. (The implemented set is `decodeRecord` in `Retrievers/Tkkg/TkkgSnapshot.fs`. lnkto's `youtube_list_id`, §15.2, is not one of them.)
 3. Explicit `null` is allowed only for `linkfire_url`, `spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url`, `last_checked`. `null` for `number`, `title` or `description` is invalid.
 4. `number` is a JSON integer, `> 0` (lnkto `RecordCodec` invariant), unique within the file. An integer outside the int32 range is reported as out of range, not as "not an integer". Uniqueness is checked on the raw number of every array entry that carries one, including entries that fail another rule, so a duplicate is never hidden by its twin's other errors.
 5. `title` and `description` are strings, non-blank after trim (lnkto `RecordCodec`).
@@ -192,7 +192,7 @@ The consumer does not check the host of provider fields here. Host and ID checks
 
 ### 5.1 Environment variables `[Accepted]` names, `[Proposed]` path/ref
 
-Read only in `Program.fs` with `Environment.GetEnvironmentVariable`. Parsed by the pure `Snapshot.SnapshotConfig.load`:
+Read only in `Program.fs` with `Environment.GetEnvironmentVariable`. Parsed by the pure `Retrievers.Tkkg.SnapshotConfig.load`:
 
 ```fsharp
 val load : lookup: (string -> string option) -> Result<GitHubSource, string list>
@@ -427,7 +427,7 @@ let tkkgSnapshot : Result<TkkgSnapshot.TkkgRecord list, string> =
 4. `configureRetrievers httpClient config.SpotifyConfig config.TidalConfig tkkgSnapshot` (signature gains the `tkkgSnapshot` parameter; Amazon and Apple receive it).
 5. Unchanged: `operate`, then canonical sources using `configureCanonicalIdSources httpClient tkkgSnapshot`, then mergers, then write.
 
-Env reads and network I/O occur only in `Program.fs` and `Snapshot/GitHubContents.fs`, consistent with lnkto's rule.
+Env reads and network I/O occur only in `Program.fs` and `Retrievers/Tkkg/GitHubContents.fs`, consistent with lnkto's rule.
 
 Rule `[Proposed]`: the TKKG snapshot is loaded at most once per run. It is a value in `main`, not a per-retriever call. Amazon and Apple share it, so the GitHub read runs once.
 
@@ -487,9 +487,9 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | Module | Kind | Cases |
 |--------|------|-------|
 | `Ids.ProviderUrlIds.extractId` | pure table test | Each kind: valid album URL; `?si=` / `?i=` / `#frag` stripped; `http://` rejected; host lookalikes (`open.spotify.com.evil.net`, `evil-open.spotify.com`) rejected; artist and playlist paths rejected; wrong charset rejected; Apple legacy `geo.itunes.apple.com/…/id123` gives `123`; Apple `id` prefix absent on legacy host gives `None`; Deezer with locale segment; Amazon `albums` path |
-| `Snapshot.TkkgSnapshot.decode` | pure | Valid file; `[]` valid; top level not array; missing each key (one test per key or a theory); `null` in `number`/`title`/`description` rejected; `null` in nullable fields accepted; `number` 0 or negative, non-integer (`"241"`), duplicate; blank title; `http://` URL; bad `last_checked` format (`…+00:00`, missing `Z`); `last_checked` set with null `linkfire_url`; unknown key ignored; invalid JSON; all errors collected in one run |
-| `Snapshot.SnapshotConfig.load` | pure | Missing token; missing repo; bad repo format; defaults for path and ref; bad path (leading `/`, `..`); `SecretToken.ToString()` does not contain the token |
-| `Snapshot.GitHubContents` | fake handler | Request: method GET, no body, URL shape incl. escaped path and `ref`, `Authorization` on the request, not on the client defaults. Status mapping 200/404/401/403/500. `encoding: "none"` rejected. Base64 with newlines decoded. Invalid base64 and invalid UTF-8 rejected. Timeout (cancelled task) gives `Error` with type name only |
+| `Retrievers.Tkkg.TkkgSnapshot.decode` | pure | Valid file; `[]` valid; top level not array; missing each key (one test per key or a theory); `null` in `number`/`title`/`description` rejected; `null` in nullable fields accepted; `number` 0 or negative, non-integer (`"241"`), duplicate; blank title; `http://` URL; bad `last_checked` format (`…+00:00`, missing `Z`); `last_checked` set with null `linkfire_url`; unknown key ignored; invalid JSON; all errors collected in one run |
+| `Retrievers.Tkkg.SnapshotConfig.load` | pure | Missing token; missing repo; bad repo format; defaults for path and ref; bad path (leading `/`, `..`); `SecretToken.ToString()` does not contain the token |
+| `Retrievers.Tkkg.GitHubContents` | fake handler | Request: method GET, no body, URL shape incl. escaped path and `ref`, `Authorization` on the request, not on the client defaults. Status mapping 200/404/401/403/500. `encoding: "none"` rejected. Base64 with newlines decoded. Invalid base64 and invalid UTF-8 rejected. Timeout (cancelled task) gives `Error` with type name only |
 | `Retrievers.AudiobookFilter` | pure | Exact id match; name substring case-sensitive (`"Folge"` does not match `"folge"`); empty lists = identity; `applySourceFilters` equals `filterItems` on the source's lists |
 | `Retrievers.TkkgRetriever` | pure | Null provider field skipped (no error); present field mapped with `Id`, `Name`, `UrlToOpen`, `Description`; artist from `createPredefinedTkkgArtist`; unextractable URL gives `Error` naming record and provider; `Error` snapshot passes through |
 | Amazon/Apple TKKG arm | pure | Filter applied to TKKG books (ids and names); DDF arm not filtered twice (smoke test only) |
@@ -564,7 +564,7 @@ No other open items. Everything else in this document is decided or proposed.
 - The tools never fetch YouTube and never derive a browse ID from a page. They read the stored browse URL and map it. `[Accepted]` (TS-31)
 - The tools repo's YouTube TKKG arm follows the Amazon and Apple arms exactly (§9.2, §6). `[Accepted]` (TS-29, user decision 3)
 
-### 15.2 Snapshot reader (`Snapshot/TkkgSnapshot.fs`)
+### 15.2 Snapshot reader (`Retrievers/Tkkg/TkkgSnapshot.fs`)
 
 - `TkkgRecord` gains `YoutubeMusicUrl: string option`, placed after `DeezerUrl`.
 - `decode` requires the key `youtube_music_url` (ten keys, §4.2 rule 2). `null` is allowed. A non-null value must be `https` (rule 6, TS-06).
@@ -588,7 +588,7 @@ No other open items. Everything else in this document is decided or proposed.
 - `Retrievers/YoutubeMusic.fs` gains the TKKG parameter, like `Amazon.fs`:
 
 ```fsharp
-let retriever (client: HttpClient) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) (s: Inputs.Source) : ... =
+let retriever (client: HttpClient) (tkkg: Result<Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list, string>) (s: Inputs.Source) : ... =
     // provider check as in Amazon.fs, against Constants.YoutubeProviderName
     match s.ContentId with
     | Constants.DdfSpotifyId
@@ -614,7 +614,7 @@ let retriever (client: HttpClient) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecor
 | Module | Cases |
 |--------|-------|
 | `Ids.ProviderUrlIds.extractId` (`YoutubeMusic`) | `/browse/MPREb_…` valid; `?si=` and `#frag` stripped; `/playlist?list=OLAK5uy_…` gives `None`; `http://` gives `None`; `music.youtube.com.evil.net` and `www.youtube.com/browse/MPREb_…` give `None`; `/browse/` with no id, or with an extra segment, gives `None`; id with a bad character gives `None` |
-| `Snapshot.TkkgSnapshot.decode` | Ten keys required; missing `youtube_music_url` is an error; `null` accepted; `http://` value rejected; playlist-form value rejected; browse value with `?si=` rejected |
+| `Retrievers.Tkkg.TkkgSnapshot.decode` | Ten keys required; missing `youtube_music_url` is an error; `null` accepted; `http://` value rejected; playlist-form value rejected; browse value with `?si=` rejected |
 | `Retrievers.TkkgRetriever` (YouTube kind) | Null field skipped; present field mapped with `Id = MPREb_…`, `UrlToOpen` = stored URL, `Description` set |
 | `Retrievers.YoutubeMusic` TKKG arm | `IgnoreIds` and `ItemNameFilter` applied to TKKG books (tests in `TkkgRetrieverTests.fs`); DDF arm unchanged |
 | `Metadata.TkkgWebsiteCanonicalIdSource` | `MPREb_…` maps to the record number; same id on two numbers gives `Error`; unknown id gives `None` |

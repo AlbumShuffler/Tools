@@ -1,4 +1,4 @@
-module KassettenWechsler.DataRetriever.Snapshot.TkkgSnapshot
+module KassettenWechsler.DataRetriever.Retrievers.Tkkg.TkkgSnapshot
 
 open System
 open System.Globalization

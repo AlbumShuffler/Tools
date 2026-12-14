@@ -13,9 +13,9 @@
     <Compile Include="Retrievers\Retrievers.fs" />
     <Compile Include="Retrievers\AudiobookFilter.fs" />
     <Compile Include="Retrievers\DreiMetaDaten.fs" />
-    <Compile Include="Snapshot\SnapshotConfig.fs" />
-    <Compile Include="Snapshot\TkkgSnapshot.fs" />
-    <Compile Include="Snapshot\GitHubContents.fs" />
+    <Compile Include="Retrievers\Tkkg\SnapshotConfig.fs" />
+    <Compile Include="Retrievers\Tkkg\GitHubContents.fs" />
+    <Compile Include="Retrievers\Tkkg\TkkgSnapshot.fs" />
     <Compile Include="Retrievers\TkkgRetriever.fs" />
     <Compile Include="Retrievers\Amazon.fs" />
     <Compile Include="Retrievers\Apple.fs" />

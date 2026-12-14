@@ -4,7 +4,7 @@ open System
 open Xunit
 open FsUnit.Xunit
 open KassettenWechsler.DataRetriever.Ids
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 let private defaults : (string * string) list =
     [ "number", "241"

@@ -8,7 +8,7 @@ open System.Threading
 open System.Threading.Tasks
 open Xunit
 open FsUnit.Xunit
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 type private Captured = {
     Method: string

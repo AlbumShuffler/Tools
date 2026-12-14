@@ -5,7 +5,7 @@ open System.Net.Http
 open KassettenWechsler.Shared
 open KassettenWechsler.DataRetriever
 
-let retriever (client: HttpClient) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+let retriever (client: HttpClient) (tkkg: Result<Tkkg.TkkgSnapshot.TkkgRecord list, string>) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     if not <| System.String.Equals(s.ProviderId, Constants.YoutubeProviderName, System.StringComparison.InvariantCultureIgnoreCase) then
         failwith $"YouTube Music provider was given a non-YouTube source, got '%s{s.ProviderId}' instead"
 

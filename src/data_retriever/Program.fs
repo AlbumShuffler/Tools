@@ -144,12 +144,12 @@ let environmentLookup (name: string) : string option =
 /// <summary>
 /// Reads the TKKG records file when the input has TKKG content. Any failure stops the run before a retriever is called.
 /// </summary>
-let loadTkkgRecordsWith (lookup: string -> string option) (client: HttpClient) (config: Inputs.Config) : Task<Result<Snapshot.TkkgSnapshot.TkkgRecord list option, string list>> =
+let loadTkkgRecordsWith (lookup: string -> string option) (client: HttpClient) (config: Inputs.Config) : Task<Result<Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option, string list>> =
     taskResult {
-        if Snapshot.SnapshotConfig.needsTkkgSnapshot config then
-            let! githubSource = Snapshot.SnapshotConfig.load lookup
-            let! json = Snapshot.GitHubContents.fetchRecordsFile client githubSource |> TaskResult.mapError List.singleton
-            let! records = Snapshot.TkkgSnapshot.decode json
+        if Retrievers.Tkkg.SnapshotConfig.needsTkkgSnapshot config then
+            let! githubSource = Retrievers.Tkkg.SnapshotConfig.load lookup
+            let! json = Retrievers.Tkkg.GitHubContents.fetchRecordsFile client githubSource |> TaskResult.mapError List.singleton
+            let! records = Retrievers.Tkkg.TkkgSnapshot.decode json
             return Some records
         else
             return None
@@ -159,7 +159,7 @@ let loadTkkgRecordsWith (lookup: string -> string option) (client: HttpClient) (
 /// <summary>
 /// Fails on conflicting TKKG provider ids before any retriever runs. The check covers the whole snapshot, not the output artists.
 /// </summary>
-let checkTkkgCanonicalIds (records: Snapshot.TkkgSnapshot.TkkgRecord list option) : Result<unit, string list> =
+let checkTkkgCanonicalIds (records: Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option) : Result<unit, string list> =
     match records with
     | None -> Ok ()
     | Some records ->
@@ -172,8 +172,8 @@ let loadTkkgRecords (client: HttpClient) (config: Inputs.Config) = loadTkkgRecor
 
 /// Loads the TKKG snapshot, checks it, and only then runs the step that needs it. A failed check never reaches the step.
 let loadCheckThenRun
-    (load: unit -> Task<Result<Snapshot.TkkgSnapshot.TkkgRecord list option, string list>>)
-    (run: Snapshot.TkkgSnapshot.TkkgRecord list option -> Task<Result<'a, string list>>)
+    (load: unit -> Task<Result<Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option, string list>>)
+    (run: Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list option -> Task<Result<'a, string list>>)
     : Task<Result<'a, string list>> =
     taskResult {
         let! records = load ()
@@ -181,7 +181,7 @@ let loadCheckThenRun
         return! run records
     }
 
-let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) =
+let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig) (tkkg: Result<Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list, string>) =
     let retrieverArray : (string * Retrievers.Retrievers.Retriever) array =
         [|
         Constants.AmazonProviderName, Retrievers.Amazon.retriever client tkkg
@@ -194,7 +194,7 @@ let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.Spotif
     retrieverArray |> Map.ofArray
 
 
-let configureCanonicalIdSources (client: HttpClient) (tkkg: Result<Snapshot.TkkgSnapshot.TkkgRecord list, string>) : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
+let configureCanonicalIdSources (client: HttpClient) (tkkg: Result<Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list, string>) : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
     let metadataArray : (string * Task<Result<Metadata.CanonicalIdMatcher, string>>) array =
         [|
         Metadata.DmdCanonicalIdSource.identifier, Metadata.DmdCanonicalIdSource.createCanonicalIdSource client
@@ -356,7 +356,7 @@ let main args =
         let! _ = match source |> Inputs.validateConfig with Some error -> Error [error] | _ -> Ok ()
         do writeOk ()
 
-        let tkkgNeeded = Snapshot.SnapshotConfig.needsTkkgSnapshot source
+        let tkkgNeeded = Retrievers.Tkkg.SnapshotConfig.needsTkkgSnapshot source
         if tkkgNeeded then writeInfo "Loading TKKG records"
         let! items, tkkgSnapshot =
             loadCheckThenRun

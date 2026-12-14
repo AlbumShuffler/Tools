@@ -5,7 +5,7 @@ open FsToolkit.ErrorHandling
 open KassettenWechsler.Shared
 open KassettenWechsler.DataRetriever
 open KassettenWechsler.DataRetriever.Ids
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 let createPredefinedTkkgArtist contentId =
     let coverArt =

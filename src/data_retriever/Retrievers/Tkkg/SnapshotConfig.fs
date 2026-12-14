@@ -1,4 +1,4 @@
-module KassettenWechsler.DataRetriever.Snapshot.SnapshotConfig
+module KassettenWechsler.DataRetriever.Retrievers.Tkkg.SnapshotConfig
 
 open System
 open System.Text.RegularExpressions

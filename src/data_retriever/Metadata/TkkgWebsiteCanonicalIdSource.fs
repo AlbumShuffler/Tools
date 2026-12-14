@@ -4,7 +4,7 @@ open System
 open System.Threading.Tasks
 open FsToolkit.ErrorHandling
 open KassettenWechsler.DataRetriever.Ids
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 [<Literal>]
 let identifier = "tkkg_website"

@@ -5,7 +5,7 @@ open Xunit
 open FsUnit.Xunit
 open KassettenWechsler.Shared
 open KassettenWechsler.DataRetriever
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 let private lookupOf (pairs: (string * string) list) (name: string) : string option =
     pairs |> List.tryFind (fun (k, _) -> k = name) |> Option.map snd

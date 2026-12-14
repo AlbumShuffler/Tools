@@ -4,7 +4,7 @@ open Xunit
 open FsUnit.Xunit
 open KassettenWechsler.DataRetriever.Ids
 open KassettenWechsler.DataRetriever.Metadata
-open KassettenWechsler.DataRetriever.Snapshot
+open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 let private tkkgRecord (number: int) (spotify: string option) (apple: string option) (amazon: string option) (deezer: string option) : TkkgSnapshot.TkkgRecord =
     { Number = number
