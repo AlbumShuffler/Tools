@@ -41,13 +41,19 @@ let private errorOf (result: Result<'a, 'e>) : 'e =
     | Error e -> e
     | Ok _ -> failwith "expected an error"
 
+let private episodesOf (records: TkkgSnapshot.TkkgRecord list) : TkkgEpisodes.TkkgEpisode list =
+    (TkkgEpisodes.build records).Episodes
+
+let private retrievedIds (kind: ProviderUrlIds.ProviderKind) (records: TkkgSnapshot.TkkgRecord list) (source: Inputs.Source) : string list =
+    TkkgRetriever.retrieveFrom kind (episodesOf records) source |> snd |> List.map _.Id
+
 let private tkkgSource (providerId: string) : Inputs.Source =
     { ProviderId = providerId; ContentId = Constants.TkkgSpotifyId; Type = "artist"; IgnoreIds = []; ItemNameFilter = [] }
 
 [<Fact>]
-let ``a present provider url maps to an audiobook`` () =
-    let record = tkkgRecord 241 (Some "https://open.spotify.com/album/abc123") None None
-    let book = TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.Spotify record |> okOf |> Option.get
+let ``a usable provider album maps to an audiobook`` () =
+    let episode = episodesOf [ tkkgRecord 241 (Some "https://open.spotify.com/album/abc123") None None ] |> List.head
+    let book = TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.Spotify episode |> Option.get
     book.Id |> should equal "abc123"
     book.Name |> should equal "TKKG Folge 241"
     book.UrlToOpen |> should equal "https://open.spotify.com/album/abc123"
@@ -55,32 +61,16 @@ let ``a present provider url maps to an audiobook`` () =
     book.Description |> should equal (Some "Beschreibung 241")
 
 [<Fact>]
-let ``a null provider field is skipped without an error`` () =
-    let record = tkkgRecord 241 (Some "https://open.spotify.com/album/abc123") None None
-    TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.AppleMusic record |> okOf |> should equal None
-
-[<Fact>]
-let ``a present url that yields no id is an error naming the record and provider`` () =
-    let record = tkkgRecord 241 None None (Some "https://music.amazon.de/artists/B0AAA")
-    match TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.AmazonMusic record with
-    | Error message ->
-        message.Contains("241") |> should equal true
-        message.Contains("Amazon Music") |> should equal true
-    | Ok _ -> failwith "expected an error"
-
-let private retrievedIds (kind: ProviderUrlIds.ProviderKind) (records: TkkgSnapshot.TkkgRecord list) (source: Inputs.Source) : string list =
-    match TkkgRetriever.retrieveFrom kind records source with
-    | Ok (_, books) -> books |> List.map _.Id
-    | Error e -> failwith e
+let ``an episode without an album for the provider gives no audiobook`` () =
+    let episode = episodesOf [ tkkgRecord 241 (Some "https://open.spotify.com/album/abc123") None None ] |> List.head
+    TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.AppleMusic episode |> should equal None
 
 [<Fact>]
 let ``retrieveFrom returns the predefined artist and the mapped books`` () =
-    match TkkgRetriever.retrieveFrom ProviderUrlIds.ProviderKind.AmazonMusic records (tkkgSource "amazon") with
-    | Ok (artist, books) ->
-        artist.Name |> should equal "TKKG"
-        artist.Id |> should equal Constants.TkkgSpotifyId
-        books |> List.map _.Id |> should equal [ "B0AAA"; "B0BBB" ]
-    | Error e -> failwith e
+    let artist, books = TkkgRetriever.retrieveFrom ProviderUrlIds.ProviderKind.AmazonMusic (episodesOf records) (tkkgSource "amazon")
+    artist.Name |> should equal "TKKG"
+    artist.Id |> should equal Constants.TkkgSpotifyId
+    books |> List.map _.Id |> should equal [ "B0AAA"; "B0BBB" ]
 
 [<Fact>]
 let ``retrieveFrom applies both amazon source filters`` () =
@@ -97,9 +87,9 @@ let ``retrieveFrom applies the apple ignore ids and item name filter`` () =
     retrievedIds ProviderUrlIds.ProviderKind.AppleMusic appleRecords { (tkkgSource "apple") with ItemNameFilter = [ "Folge 2" ] } |> should equal [ "111" ]
 
 [<Fact>]
-let ``a present youtube url maps to an audiobook with the browse token as id and the stored url to open`` () =
-    let record = { tkkgRecord 241 None None None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_la82gzBUhXv" }
-    let book = TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.YoutubeMusic record |> okOf |> Option.get
+let ``a youtube album maps to an audiobook with the browse token as id and the stored url to open`` () =
+    let episode = episodesOf [ { tkkgRecord 241 None None None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_la82gzBUhXv" } ] |> List.head
+    let book = TkkgRetriever.toAudiobook ProviderUrlIds.ProviderKind.YoutubeMusic episode |> Option.get
     book.Id |> should equal "MPREb_la82gzBUhXv"
     book.UrlToOpen |> should equal "https://music.youtube.com/browse/MPREb_la82gzBUhXv"
     book.Description |> should equal (Some "Beschreibung 241")
@@ -117,32 +107,26 @@ let ``retrieveFrom applies the youtube ignore ids and item name filter`` () =
 let ``retrieveFrom skips a record with a null youtube url even when youtube_list_id is set`` () =
     let json =
         """[{"number": 241, "title": "TKKG Folge 241", "description": "Beschreibung", "linkfire_url": null, "spotify_url": null, "apple_music_url": null, "amazon_music_url": null, "deezer_url": null, "youtube_music_url": null, "youtube_list_id": "OLAK5uy_kRv2ylSZJaIBFdf3ZPqKMeBadFqVg8BBE", "last_checked": null}]"""
-    let decoded = TkkgSnapshot.decode json |> okOf
+    let decoded = (TkkgSnapshot.decode json |> okOf).Records
     decoded.Head.YoutubeMusicUrl |> should equal None
     retrievedIds ProviderUrlIds.ProviderKind.YoutubeMusic decoded (tkkgSource "youtube") |> List.isEmpty |> should equal true
 
 [<Fact>]
-let ``retrieveFrom fails on a present url that yields no id`` () =
-    let broken = [ tkkgRecord 7 None None (Some "https://music.amazon.de/artists/B0AAA") ]
-    (TkkgRetriever.retrieveFrom ProviderUrlIds.ProviderKind.AmazonMusic broken (tkkgSource "amazon") |> errorOf).Contains("7") |> should equal true
+let ``retrieveFrom leaves out a dropped link`` () =
+    let mixed = tkkgRecord 7 None None (Some "https://music.amazon.de/artists/B0AAA") :: records
+    retrievedIds ProviderUrlIds.ProviderKind.AmazonMusic mixed (tkkgSource "amazon") |> should equal [ "B0AAA"; "B0BBB" ]
 
 [<Fact>]
-let ``retrieveFrom maps the records of each kind and applies the source filters`` () =
+let ``retrieveFrom maps the episodes of each kind and applies the source filters`` () =
     let mixed =
         [ { tkkgRecord 1 (Some "https://open.spotify.com/album/S1") (Some "https://music.apple.com/de/album/x/111") (Some "https://music.amazon.de/albums/B0AAA") with
               YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_aaa" }
           { tkkgRecord 2 None (Some "https://music.apple.com/album/222") (Some "https://music.amazon.de/albums/B0BBB") with
               YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_bbb" } ]
-    let idsOf kind source =
-        match TkkgRetriever.retrieveFrom kind mixed source with
-        | Ok (artist, books) ->
-            artist.Id |> should equal Constants.TkkgSpotifyId
-            books |> List.map _.Id
-        | Error e -> failwith e
-    idsOf ProviderUrlIds.ProviderKind.AmazonMusic (tkkgSource "amazon") |> should equal [ "B0AAA"; "B0BBB" ]
-    idsOf ProviderUrlIds.ProviderKind.AppleMusic { (tkkgSource "apple") with IgnoreIds = [ "111" ] } |> should equal [ "222" ]
-    idsOf ProviderUrlIds.ProviderKind.YoutubeMusic { (tkkgSource "youtube") with ItemNameFilter = [ "Folge 1" ] } |> should equal [ "MPREb_bbb" ]
-    idsOf ProviderUrlIds.ProviderKind.Spotify (tkkgSource "spotify") |> should equal [ "S1" ]
+    retrievedIds ProviderUrlIds.ProviderKind.AmazonMusic mixed (tkkgSource "amazon") |> should equal [ "B0AAA"; "B0BBB" ]
+    retrievedIds ProviderUrlIds.ProviderKind.AppleMusic mixed { (tkkgSource "apple") with IgnoreIds = [ "111" ] } |> should equal [ "222" ]
+    retrievedIds ProviderUrlIds.ProviderKind.YoutubeMusic mixed { (tkkgSource "youtube") with ItemNameFilter = [ "Folge 1" ] } |> should equal [ "MPREb_bbb" ]
+    retrievedIds ProviderUrlIds.ProviderKind.Spotify mixed (tkkgSource "spotify") |> should equal [ "S1" ]
 
 [<Fact>]
 let ``providerKindOf ignores case and rejects providers without stored tkkg links`` () =
@@ -183,7 +167,9 @@ let private validRecordJson =
 let ``loadWith reads, fetches and decodes the records file`` () =
     let calls, result = load (lookupOf settings) (contentsReply validRecordJson)
     calls |> should equal 1
-    (okOf result).Records |> List.map _.Number |> should equal [ 1 ]
+    let loaded = okOf result
+    loaded.Episodes |> List.map _.Number |> should equal [ 1 ]
+    loaded.Warnings |> List.isEmpty |> should equal true
 
 [<Fact>]
 let ``loadWith with missing settings fails before any http call`` () =
@@ -216,6 +202,14 @@ let ``loadWith reports decode errors joined, without the token`` () =
     let error = errorOf result
     error.Split(Environment.NewLine).Length |> should equal 2
     error.Contains("ghp_secret_token") |> should equal false
+
+[<Fact>]
+let ``loadWith fails when no stored link of a provider is usable and lists the dropped link`` () =
+    let json = validRecordJson.Replace("https://music.amazon.de/albums/B0AAA", "https://music.amazon.de/artists/B0AAA")
+    let error = load (lookupOf settings) (contentsReply json) |> snd |> errorOf
+    error.Contains("Amazon Music: none of the 1 stored links is usable") |> should equal true
+    error.Contains("TKKG record 1: Amazon Music link dropped") |> should equal true
+    error.Contains("music.amazon.de") |> should equal false
 
 [<Fact>]
 let ``memoByClient runs once for concurrent callers of one client and again for another client`` () =

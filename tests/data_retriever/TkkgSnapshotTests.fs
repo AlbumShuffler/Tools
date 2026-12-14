@@ -31,7 +31,7 @@ let private arrayJson (records: string list) = "[" + String.concat ", " records 
 
 let private okOf result =
     match result with
-    | Ok value -> value
+    | Ok (decoded: TkkgSnapshot.Decoded) -> decoded.Records
     | Error (errors: string list) -> failwith (String.concat " | " errors)
 
 let private errorsOf result =

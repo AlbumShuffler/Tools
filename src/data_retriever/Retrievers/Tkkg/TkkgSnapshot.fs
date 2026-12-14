@@ -20,6 +20,15 @@ type TkkgRecord = {
     LastChecked: DateTimeOffset option
 }
 
+/// <summary>
+/// The decoded records file. <c>Dropped</c> holds one warning per array entry that was left out.
+/// </summary>
+type Decoded = {
+    Records: TkkgRecord list
+    EntryCount: int
+    Dropped: string list
+}
+
 let private timestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
 
 let private property (key: string) (element: JsonElement) : Result<JsonElement, string list> =
@@ -148,7 +157,7 @@ let private decodeRecord (index: int) (element: JsonElement) : Result<TkkgRecord
 /// <summary>
 /// Validates the text of the lnkto records file. Collects every problem; never throws.
 /// </summary>
-let decode (json: string) : Result<TkkgRecord list, string list> =
+let decode (json: string) : Result<Decoded, string list> =
     try
         use document = JsonDocument.Parse json
         let root = document.RootElement
@@ -165,7 +174,7 @@ let decode (json: string) : Result<TkkgRecord list, string list> =
                 |> List.filter (fun (_, count) -> count > 1)
                 |> List.map (fun (number, _) -> $"duplicate number %i{number}")
             match recordErrors @ duplicateErrors with
-            | [] -> Ok records
+            | [] -> Ok { Records = records; EntryCount = elements.Length; Dropped = [] }
             | errors -> Error errors
     with :? JsonException as ex -> Error [ $"records file is not valid JSON: %s{ex.Message}" ]
 
@@ -177,7 +186,3 @@ let providerUrl (kind: ProviderUrlIds.ProviderKind) (record: TkkgRecord) : strin
     | ProviderUrlIds.ProviderKind.AmazonMusic -> record.AmazonMusicUrl
     | ProviderUrlIds.ProviderKind.Deezer -> record.DeezerUrl
     | ProviderUrlIds.ProviderKind.YoutubeMusic -> record.YoutubeMusicUrl
-
-/// The error for a present provider URL that yields no id. Shared by the retriever and the canonical id source.
-let unusableUrlError (kind: ProviderUrlIds.ProviderKind) (number: int) : string =
-    $"TKKG record %i{number} has an unusable {ProviderUrlIds.displayName kind} URL (not a valid album link)"

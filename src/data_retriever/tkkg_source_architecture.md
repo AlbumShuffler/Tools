@@ -2,7 +2,7 @@
 
 **Version:** 0.3
 **Status:** Contract for implementation. Decisions marked `[Accepted]` are the user's; `[Proposed]` are mine and bind the engineer unless the user objects; `[Open]` items are in §14.
-**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4).
+**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4). Record checks split into `TkkgEpisodes.build` (links, conflicts, unmasked) and `LossGuard` (§3.1, §8, glossary §1.1).
 **Changes in 0.2:** token variable renamed to `LINKFIRE_DATA_RETRIEVAL` (TS-32, supersedes the token name in TS-02); 401/404 messages aligned with the consumer spec (§4.1); deployment wiring in the Albums workflow and the executable name (§16, TS-33, TS-34); OQ-5 added.
 **Depends on:** lnkto `src/new_spec.md` v0.1 (§2 record schema, §2.1 providers, §2.2 stored-file validation, §3.1 invariants), lnkto `src/implementation_architecture.md` v0.1 (ADR-25, ADR-32).
 **Scope:** `tools/src/data_retriever` only. Spotify, Deezer and Tidal API paths are not changed beyond the shared filter helper (§6).
@@ -13,6 +13,11 @@
 ## 1. Context in one paragraph
 
 Today `Retrievers/TkkgRetriever.fs` scrapes tkkg.de and resolves Linkfire links through Playwright, and it is called from `Retrievers/Amazon.fs:15` and `Retrievers/Apple.fs:15` for the TKKG content id. The `tkkg_website` canonical-ID source is a stub that always returns `None` (`Metadata/TkkgWebsiteCanonicalIdSource.fs`), so TKKG description merging produces nothing. The target: the TKKG source reads lnkto's records file (a read-only GitHub Contents API read), maps it to Amazon/Apple audiobooks, and the same records feed a real `tkkg_website` canonical-ID matcher.
+
+### 1.1 Glossary (v0.3)
+
+- *snapshot*: the lnkto records file as read (`TkkgSnapshot.decode` → `TkkgRecord list`).
+- *episode*: one validated TKKG record with its usable provider albums only (`TkkgEpisodes.TkkgEpisode`). Retrievers and the canonical source work on episodes.
 
 ---
 
@@ -33,13 +38,13 @@ main: parse CLI -> read+parse input -> read+parse metadata -> validate input
 ```
 main: parse CLI -> read+parse input -> read+parse metadata -> validate input
   -> configureRetrievers:
-       [S0 LOAD]   TkkgRetriever.initialize: env config -> GitHub Contents read -> strict decode  (I/O, once, memoised)
+       [S0 LOAD]   TkkgRetriever.initialize: env config -> GitHub Contents read -> decode -> TkkgEpisodes.build -> LossGuard.check  (I/O, once, memoised)
   -> operate:
-       [S1 RETRIEVE]  Amazon/Apple/YouTube TKKG: TkkgRetriever.retriever reads the memo; pure map records -> Audiobook
+       [S1 RETRIEVE]  Amazon/Apple/YouTube TKKG: TkkgRetriever.retriever reads the memo; pure map episodes -> Audiobook
        [S2 FILTER]    Amazon/Apple/YouTube TKKG: AudiobookFilter.applySourceFilters inside TkkgRetriever.retrieveFrom (D3)
                       Spotify/DDF: AudiobookFilter.applySourceFilters (moved, behaviour same)
                       Deezer/Tidal: unchanged inline filters
-  -> [S3 ENRICH] canonical sources: tkkg_website = buildMatcher(TkkgRetriever.getSnapshot client) (real)
+  -> [S3 ENRICH] canonical sources: tkkg_website = toCanonicalId(episodes from TkkgRetriever.getSnapshot client) (real)
   -> [S4 MERGE]  existing mergers (descriptions from TKKG output flow to other providers)
   -> [S5 WRITE]  unchanged
 ```
@@ -74,14 +79,16 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 | 7 | `Retrievers/DreiMetaDaten.fs` | | Drop local `filterItems`; call shared helper | P/I/O (existing) | changed |
 | 8 | `Retrievers/Tkkg/SnapshotConfig.fs` | `Retrievers.Tkkg.SnapshotConfig` | Env-var config parse and `SecretToken` (§5) | P | NEW |
 | 9 | `Retrievers/Tkkg/GitHubContents.fs` | `Retrievers.Tkkg.GitHubContents` | Contents API GET, base64 decode (§4.1) | I/O (thin) | NEW |
-| 10 | `Retrievers/Tkkg/TkkgSnapshot.fs` | `Retrievers.Tkkg.TkkgSnapshot` | `TkkgRecord`, strict `decode` (§4.2), `providerUrl` accessor | P | NEW |
+| 10 | `Retrievers/Tkkg/TkkgSnapshot.fs` | `Retrievers.Tkkg.TkkgSnapshot` | `TkkgRecord`, `Decoded`, strict `decode` (§4.2), `providerUrl` accessor | P | NEW |
+| 10a | `Retrievers/Tkkg/TkkgEpisodes.fs` | `Retrievers.Tkkg.TkkgEpisodes` | `TkkgEpisode`, `build`: per-link checks, id conflicts over all extractable ids, warnings, `LinkCounts` per provider (v0.3) | P | NEW |
+| 10b | `Retrievers/Tkkg/LossGuard.fs` | `Retrievers.Tkkg.LossGuard` | `LossLimits`, `defaultLimits`, `check` on dropped links and records (v0.3) | P | NEW |
 | 11 | `Retrievers/TkkgRetriever.fs` | `Retrievers.TkkgRetriever` | Owns the TKKG source: memoised load (`getSnapshot`, `initialize`), pure record → Audiobook mapping with filters (`retrieveFrom`), `retriever client s`; `createPredefinedTkkgArtist` kept | I/O edge + P core | REWRITTEN (scraper removed) |
 | 12 | `Retrievers/Amazon.fs` | | origin/main arm `TkkgRetriever.retriever client s`; no `tkkg` parameter (v0.3) | P/I/O (existing) | rename only |
 | 13 | `Retrievers/Apple.fs` | | Same as Amazon | P/I/O (existing) | rename only |
 | 14 | `Retrievers/YoutubeMusic.fs`, `Spotify.fs`, `SpotifyEx.fs`, `Deezer.fs`, `Tidal.fs` | | Spotify: drop local `filterItems`, use shared helper. Others unchanged | | Spotify changed |
 | 15 | `Metadata/CanonicalIdSource.fs` | | Unchanged | P | unchanged |
 | 16 | `Metadata/DmdCanonicalIdSource.fs` | | Unchanged | | unchanged |
-| 17 | `Metadata/TkkgWebsiteCanonicalIdSource.fs` | `Metadata.TkkgWebsiteCanonicalIdSource` | Real matcher (§8). Identifier `"tkkg_website"` unchanged | P | REWRITTEN (stub removed) |
+| 17 | `Metadata/TkkgWebsiteCanonicalIdSource.fs` | `Metadata.TkkgWebsiteCanonicalIdSource` | Real matcher over episodes (§8). Identifier `"tkkg_website"` unchanged | P + memo read | REWRITTEN (stub removed) |
 | 18 | `Extractors/DdfCoverImages.fs`, `Merger/MetadataMerger.fs`, `Merger/Metadata.fs`, `Cli.fs` | | Unchanged | | unchanged |
 | 19 | `Program.fs` | | Composition root (§9.3): origin/main plus `initialize` and `createCanonicalIdSource client` | edge | changed |
 
@@ -95,7 +102,7 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 - `Retrievers\TkkgRetriever.fs` stays where it is (after the Snapshot files).
 - Remove `PackageReference Microsoft.Playwright` and `PackageReference HtmlAgilityPack` (§10).
 
-Resulting compile order (`[Proposed]`): Constants → Ids/CanonicalId → Ids/ProviderUrlIds → Retrievers/RetrieverIds → Retrievers/Retrievers → Retrievers/AudiobookFilter → Retrievers/DreiMetaDaten → Retrievers/Tkkg/SnapshotConfig → Retrievers/Tkkg/GitHubContents → Retrievers/Tkkg/TkkgSnapshot → Retrievers/TkkgRetriever → Retrievers/Amazon → Retrievers/Apple → Retrievers/YoutubeMusic → Retrievers/Spotify → Retrievers/SpotifyEx → Retrievers/Deezer → Retrievers/Tidal → Metadata/CanonicalIdSource → Metadata/DmdCanonicalIdSource → Metadata/TkkgWebsiteCanonicalIdSource → Extractors/DdfCoverImages → Merger/MetadataMerger → Merger/Metadata → Cli → Program.
+Resulting compile order (`[Proposed]`): Constants → Ids/CanonicalId → Ids/ProviderUrlIds → Retrievers/RetrieverIds → Retrievers/Retrievers → Retrievers/AudiobookFilter → Retrievers/DreiMetaDaten → Retrievers/Tkkg/SnapshotConfig → Retrievers/Tkkg/GitHubContents → Retrievers/Tkkg/TkkgSnapshot → Retrievers/Tkkg/TkkgEpisodes → Retrievers/Tkkg/LossGuard → Retrievers/TkkgRetriever → Retrievers/Amazon → Retrievers/Apple → Retrievers/YoutubeMusic → Retrievers/Spotify → Retrievers/SpotifyEx → Retrievers/Deezer → Retrievers/Tidal → Metadata/CanonicalIdSource → Metadata/DmdCanonicalIdSource → Metadata/TkkgWebsiteCanonicalIdSource → Extractors/DdfCoverImages → Merger/MetadataMerger → Merger/Metadata → Cli → Program.
 
 Shared project (`src/shared`): no change.
 
@@ -165,7 +172,8 @@ type TkkgRecord = {
 }
 
 /// Validates the lnkto records file text. Collects every problem; never throws.
-val decode : json: string -> Result<TkkgRecord list, string list>
+type Decoded = { Records: TkkgRecord list; EntryCount: int; Dropped: string list }   // v0.3
+val decode : json: string -> Result<Decoded, string list>
 
 /// The provider URL stored on the record for the given provider, if any.
 val providerUrl : ProviderUrlIds.ProviderKind -> TkkgRecord -> string option
@@ -315,26 +323,24 @@ module KassettenWechsler.DataRetriever.Metadata.TkkgWebsiteCanonicalIdSource
 
 [<Literal>] let identifier = "tkkg_website"   // unchanged
 
-/// Pure. Every (provider id, number) pair from every present provider URL of every record.
-val entries : TkkgSnapshot.TkkgRecord -> Result<(string * int) list, string>
-
-/// Pure. Builds a lookup. Error on an unextractable URL or on one provider id that maps to two numbers.
-val buildMatcher : TkkgSnapshot.TkkgRecord list -> Result<Metadata.CanonicalIdMatcher, string>
+/// Pure. Map built once from every usable album of every episode, then fun input -> Map.tryFind.
+val toCanonicalId : TkkgEpisodes.TkkgEpisode list -> Metadata.CanonicalIdMatcher
 
 /// Same shape as DmdCanonicalIdSource.createCanonicalIdSource: reads TkkgRetriever's memo for the client (v0.3).
 val createCanonicalIdSource : client: HttpClient -> Task<Result<Metadata.CanonicalIdMatcher, string>>
-// = taskResult { let! loaded = TkkgRetriever.getSnapshot client; return! buildMatcher loaded.Records }
+// = TkkgRetriever.getSnapshot client |> TaskResult.map (fun loaded -> toCanonicalId loaded.Episodes)
 ```
+
+v0.3: `entries` and `buildMatcher` are removed. Link checks and the conflict check moved to `TkkgEpisodes.build` (§3.1, plan step 4).
 
 ### 8.2 Mapping rules
 
-- Input for each record: all five provider URLs (`Spotify`, `AppleMusic`, `AmazonMusic`, `Deezer`, `YoutubeMusic`, §15.5) via `providerUrl`.
+- Input: the usable albums of each episode, for all five providers (`Spotify`, `AppleMusic`, `AmazonMusic`, `Deezer`, `YoutubeMusic`, §15.5). `TkkgEpisodes.build` decides which stored URLs are usable (`ProviderUrlIds.extractId kind url` is `Some id`).
 - Null URL: contributes nothing. Not an error.
-- Non-null URL: `ProviderUrlIds.extractId kind url` must be `Some id`, otherwise `Error` (ADR TS-14).
-- Key = provider id string (case-sensitive, ordinal). Value = `CanonicalId.create record.Number`.
-- Same key mapped to the same number from two URLs: accepted (idempotent).
-- Same key mapped to different numbers: `Error "provider id X is used by records A and B"`. Build fails, so the run fails. This covers duplicates across Amazon/Apple/Spotify/Deezer as well as within one provider.
-- Matcher: `fun id -> Map.tryFind id map |> Option.map CanonicalId.create`. Matchers cannot return errors (type `string -> CanonicalId option`), so all validation happens in `buildMatcher`.
+- Key = provider id string (case-sensitive, ordinal). Value = `CanonicalId.create episode.Number`.
+- Same key on the same number from two providers: accepted (idempotent), not a conflict.
+- Same key on different numbers (conflict): found by `TkkgEpisodes.build` over **all** extractable ids, whatever else is wrong with the records (v0.3; before, the check ran only when every URL extracted, which hid conflicts). The id is dropped from every claiming episode with one warning, and `LossGuard.check` decides whether the run fails. This covers duplicates across providers as well as within one provider.
+- Matcher: `fun id -> Map.tryFind id map |> Option.map CanonicalId.create`. Matchers cannot return errors (type `string -> CanonicalId option`), so all validation happens before, in `build` and the loss guard.
 
 Accepted risk `[Proposed]`: the matcher is keyed by id string only, with no provider dimension (the existing `CanonicalIdSource.fs` remarks say the same). Numeric ids (Apple, Deezer) can collide across providers in theory. The conflict check above catches collisions between records, not collisions with unrelated albums from other providers. Accepted for this version.
 
@@ -360,17 +366,20 @@ module KassettenWechsler.DataRetriever.Retrievers.TkkgRetriever
 /// Keep as is.
 val createPredefinedTkkgArtist : contentId: string -> Intermediate.Artist
 
-/// One record for one provider. None when the provider field is null (unresolved, silently skipped, ADR TS-04).
-val toAudiobook : ProviderUrlIds.ProviderKind -> TkkgSnapshot.TkkgRecord -> Result<Outputs.Audiobook option, string>
+type Loaded = { Episodes: TkkgEpisodes.TkkgEpisode list; Warnings: string list }
 
-/// Pure. Maps all records for one provider and applies the source filters (D3).
-val retrieveFrom : ProviderUrlIds.ProviderKind -> TkkgSnapshot.TkkgRecord list -> Inputs.Source
-                 -> Result<Intermediate.Artist * Outputs.Audiobook list, string>
+/// One episode for one provider. None when the episode has no usable album there (null field, ADR TS-04, or dropped link).
+val toAudiobook : ProviderUrlIds.ProviderKind -> TkkgEpisodes.TkkgEpisode -> Outputs.Audiobook option
+
+/// Pure. Maps all episodes for one provider and applies the source filters (D3).
+val retrieveFrom : ProviderUrlIds.ProviderKind -> TkkgEpisodes.TkkgEpisode list -> Inputs.Source
+                 -> Intermediate.Artist * Outputs.Audiobook list
 
 /// Amazon, Apple and YouTube only (case-insensitive). Other providers reach TKKG through their APIs (TS-22).
 val providerKindOf : string -> Result<ProviderUrlIds.ProviderKind, string>
 
-/// settings -> GitHub read -> decode. Never throws, never faults; string-list errors joined with Environment.NewLine.
+/// settings -> GitHub read -> decode -> build -> LossGuard.check defaultLimits. Never throws, never faults;
+/// string-list errors joined with Environment.NewLine. A guard breach lists the breaches, then every warning.
 val loadWith : (string -> string option) -> HttpClient -> Task<Result<Loaded, string>>
 /// ConcurrentDictionary<HttpClient, Lazy<Task<'a>>> (ExecutionAndPublication): one call per client.
 val memoByClient : (HttpClient -> Task<'a>) -> (HttpClient -> Task<'a>)
@@ -379,14 +388,14 @@ val initialize : HttpClient -> Task<Result<unit, string>>              // called
 val retriever : HttpClient -> Inputs.Source -> Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>>
 ```
 
-Mapping for a present record (`Some url`):
-- `Id` = `ProviderUrlIds.extractId kind url`
+Mapping for a usable album of an episode:
+- `Id` = `ProviderUrlIds.extractId kind url`, computed once in `TkkgEpisodes.build`
 - `Name` = `Title`
 - `UrlToOpen` = the stored URL, unchanged
 - `Images` = `[]` (unchanged from today)
 - `Description` = `Some Description`
 
-Errors from `toAudiobook` are collected and joined with `Environment.NewLine` (same as today's `retriever`).
+`retrieveFrom` cannot fail: unusable links never reach an episode.
 
 Removed from this file: everything listed in §10.
 
@@ -454,10 +463,12 @@ Not removed (verified used or intentionally kept):
 | `SnapshotConfig.load` (P) | `Result<GitHubSource, string list>` | Missing or malformed variables, all collected |
 | `GitHubContents.fetchRecordsFile` (I/O) | `Task<Result<string, string>>` | Every exception caught inside. Messages carry status or exception type only |
 | `TkkgSnapshot.decode` (P) | `Result<TkkgRecord list, string list>` | All violations collected |
-| `TkkgRetriever.retrieveFrom` (P) | `Result<_, string>` | Joined with `Environment.NewLine`, as today |
+| `TkkgEpisodes.build` (P) | `Built` (never fails) | Bad links and conflicts become warnings and counts |
+| `LossGuard.check` (P) | `Result<unit, string list>` | One message per breach |
+| `TkkgRetriever.retrieveFrom` (P) | plain value | Cannot fail |
 | `TkkgRetriever.loadWith` / `getSnapshot` / `initialize` | `Task<Result<_, string>>` | Every exception caught; never a faulted task |
 | `ProviderUrlIds.extractId` (P) | `option` | Failure is `None`; the caller turns it into an `Error` with record context |
-| `TkkgWebsiteCanonicalIdSource.buildMatcher` (P) | `Result<_, string>` | |
+| `TkkgWebsiteCanonicalIdSource.toCanonicalId` (P) | plain matcher | Cannot fail |
 | `Program.fs` | `TaskResult` with `TaskResult.mapError List.singleton`; `TaskResult.defaultWith` prints and returns 1 | As origin/main; `configureRetrievers` is now a `TaskResult` |
 
 Rules:
@@ -519,7 +530,7 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | TS-16 | The snapshot is loaded once per run in `Program.fs` and shared by Amazon, Apple and the canonical source | **Amended (v0.3, D4):** loaded once into the memo in `TkkgRetriever` (`ConcurrentDictionary` + `Lazy`); `Program.fs` holds no snapshot | One GitHub read per run |
 | TS-17 | GitHub access: one GET on the Contents API, PAT in the per-request `Authorization` header only, 30 s timeout, no retry, base64 decode, UTF-8 strict | Proposed | Follows lnkto ADR-22, ADR-26, ADR-30 |
 | TS-18 | Files over 1 MB (`encoding: none`) are an error. The Contents API does not return them. Switching to the raw media type is a later change | Proposed | Stated limitation |
-| TS-19 | Canonical matcher conflicts (same provider id, different numbers) fail the build at startup. Matcher keyed by id string only; cross-provider numeric collisions accepted as a known risk | Proposed | §8.2 |
+| TS-19 | Canonical matcher conflicts (same provider id, different numbers) fail the build at startup. Matcher keyed by id string only; cross-provider numeric collisions accepted as a known risk | Proposed; **moved (v0.3):** the check runs in `TkkgEpisodes.build`, over all extractable ids (unmasked), not in `Program` | §8.2 |
 | TS-20 | Tidal: lnkto has no Tidal field. TKKG-derived Tidal books get no canonical id and no description | Accepted (consequence) | See OQ-2 |
 | TS-21 | Removals per §10, including the HtmlAgilityPack package (no other user) | Accepted (Playwright, scraper) / Proposed (HtmlAgilityPack) | User decision 9 |
 | TS-22 | TKKG content id constant and Spotify/Deezer/Tidal TKKG paths unchanged | Accepted | User decision 10 |
@@ -563,7 +574,7 @@ No other open items. Everything else in this document is decided or proposed.
 - `decode` requires the key `youtube_music_url` (ten keys, §4.2 rule 2). `null` is allowed. A non-null value must be `https` (rule 6, TS-06).
 - lnkto also writes `youtube_list_id` (ADR-55). The consumer does not read it, does not require it, and ignores it as an unknown key, so it needs no change for that key.
 - Consumer check, stricter than lnkto's codec: a non-null value must match `^https://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+$` with no query or fragment. Any other value is one error naming the record (`'youtube_music_url' must be a music.youtube.com browse URL`). A playlist value in the store fails the run, as TS-14 requires for other providers. `[Proposed]` (TS-27)
-- `providerUrl` gains the `ProviderKind.YoutubeMusic` case. `unusableUrlError` uses display name `YouTube Music`.
+- `providerUrl` gains the `ProviderKind.YoutubeMusic` case. Link warnings from `TkkgEpisodes.build` use display name `YouTube Music` (v0.3; `unusableUrlError` removed).
 
 ### 15.3 Provider ID rule (`Ids/ProviderUrlIds.fs`, §7.1)
 
@@ -596,7 +607,7 @@ let retriever (client: HttpClient) (s: Inputs.Source) : ... =
 
 ### 15.5 Canonical matcher
 
-- `Metadata/TkkgWebsiteCanonicalIdSource.fs`: `entries` includes the YouTube field through `providerUrl ProviderKind.YoutubeMusic`. The key is the full `MPREb_…` string, mapped to `CanonicalId.create record.Number`. Conflict rule TS-19 applies unchanged.
+- `TkkgEpisodes.build` includes the YouTube field through `providerUrl ProviderKind.YoutubeMusic`; `toCanonicalId` maps the full `MPREb_…` string to `CanonicalId.create episode.Number`. Conflict rule TS-19 applies unchanged.
 - Collision check: the `MPREb_` prefix and underscore cannot occur in the Spotify, Amazon, Apple or Deezer id shapes of §7.1, so no cross-provider collision is possible for YouTube keys. The existing accepted risk (§8.2, cross-provider numeric collisions) does not apply to YouTube.
 
 ### 15.6 Tests (additions to §12.2)

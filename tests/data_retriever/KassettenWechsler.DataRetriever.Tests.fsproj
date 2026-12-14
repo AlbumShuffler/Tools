@@ -9,6 +9,8 @@
     <Compile Include="Tests.fs" />
     <Compile Include="ProviderUrlIdsTests.fs" />
     <Compile Include="TkkgSnapshotTests.fs" />
+    <Compile Include="TkkgEpisodesTests.fs" />
+    <Compile Include="LossGuardTests.fs" />
     <Compile Include="SnapshotConfigTests.fs" />
     <Compile Include="GitHubContentsTests.fs" />
     <Compile Include="AudiobookFilterTests.fs" />

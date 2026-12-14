@@ -3,97 +3,48 @@ module TkkgWebsiteCanonicalIdSourceTests
 open Xunit
 open FsUnit.Xunit
 open KassettenWechsler.DataRetriever.Ids
+open KassettenWechsler.DataRetriever.Ids.ProviderUrlIds
 open KassettenWechsler.DataRetriever.Metadata
 open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
-let private tkkgRecord (number: int) (spotify: string option) (apple: string option) (amazon: string option) (deezer: string option) : TkkgSnapshot.TkkgRecord =
+let private episode (number: int) (albums: (ProviderKind * string) list) : TkkgEpisodes.TkkgEpisode =
     { Number = number
       Title = $"TKKG Folge %i{number}"
       Description = "Beschreibung"
-      LinkfireUrl = None
-      SpotifyUrl = spotify
-      AppleMusicUrl = apple
-      AmazonMusicUrl = amazon
-      DeezerUrl = deezer
-      YoutubeMusicUrl = None
-      LastChecked = None }
+      Albums = albums |> List.map (fun (kind, id) -> kind, ({ Id = id; Url = $"https://example.invalid/%s{id}" }: TkkgEpisodes.ProviderAlbum)) |> Map.ofList }
 
-let private okOf (result: Result<'a, 'e>) : 'a =
-    match result with
-    | Ok value -> value
-    | Error e -> failwith $"%A{e}"
-
-let private fullRecord =
-    tkkgRecord 241
-        (Some "https://open.spotify.com/album/SPOT241")
-        (Some "https://music.apple.com/de/album/title/1241")
-        (Some "https://music.amazon.de/albums/B0AMZ241")
-        (Some "https://www.deezer.com/album/9241")
+let private fullEpisode =
+    episode 241
+        [ ProviderKind.Spotify, "SPOT241"
+          ProviderKind.AppleMusic, "1241"
+          ProviderKind.AmazonMusic, "B0AMZ241"
+          ProviderKind.Deezer, "9241"
+          ProviderKind.YoutubeMusic, "MPREb_la82gzBUhXv" ]
 
 [<Fact>]
 let ``the identifier is tkkg_website`` () =
     TkkgWebsiteCanonicalIdSource.identifier |> should equal "tkkg_website"
 
 [<Fact>]
-let ``every present provider id of a record maps to the record number`` () =
-    TkkgWebsiteCanonicalIdSource.entries fullRecord
-    |> okOf
-    |> should equal [ "SPOT241", 241; "1241", 241; "B0AMZ241", 241; "9241", 241 ]
-
-[<Fact>]
-let ``a record without provider urls contributes nothing`` () =
-    TkkgWebsiteCanonicalIdSource.entries (tkkgRecord 5 None None None None) |> okOf |> List.isEmpty |> should equal true
-
-[<Fact>]
-let ``a present url that yields no id is an error`` () =
-    let broken = tkkgRecord 7 None None (Some "https://music.amazon.de/artists/B0AMZ") None
-    match TkkgWebsiteCanonicalIdSource.entries broken with
-    | Error message -> message.Contains("7") |> should equal true
-    | Ok _ -> failwith "expected an error"
-
-[<Fact>]
-let ``the matcher maps every provider id of the records`` () =
-    let matcher = TkkgWebsiteCanonicalIdSource.buildMatcher [ fullRecord ] |> function Ok m -> m | Error e -> failwith e
-    matcher "SPOT241" |> should equal (Some (CanonicalId 241))
-    matcher "1241" |> should equal (Some (CanonicalId 241))
-    matcher "B0AMZ241" |> should equal (Some (CanonicalId 241))
-    matcher "9241" |> should equal (Some (CanonicalId 241))
+let ``the matcher maps every provider album id of an episode to its number`` () =
+    let matcher = TkkgWebsiteCanonicalIdSource.toCanonicalId [ fullEpisode ]
+    for id in [ "SPOT241"; "1241"; "B0AMZ241"; "9241"; "MPREb_la82gzBUhXv" ] do
+        matcher id |> should equal (Some (CanonicalId 241))
 
 [<Fact>]
 let ``an unknown id gives none`` () =
-    let matcher = TkkgWebsiteCanonicalIdSource.buildMatcher [ fullRecord ] |> function Ok m -> m | Error e -> failwith e
-    matcher "UNKNOWN" |> should equal None
+    TkkgWebsiteCanonicalIdSource.toCanonicalId [ fullEpisode ] "UNKNOWN" |> should equal None
 
 [<Fact>]
-let ``an empty snapshot gives a matcher that matches nothing`` () =
-    let matcher = TkkgWebsiteCanonicalIdSource.buildMatcher [] |> function Ok m -> m | Error e -> failwith e
-    matcher "SPOT241" |> should equal None
+let ``no episodes give a matcher that matches nothing`` () =
+    TkkgWebsiteCanonicalIdSource.toCanonicalId [] "SPOT241" |> should equal None
 
 [<Fact>]
-let ``the same id on the same number from two providers is accepted`` () =
-    let twice = tkkgRecord 12 None (Some "https://music.apple.com/de/album/x/555") None (Some "https://www.deezer.com/album/555")
-    let matcher = TkkgWebsiteCanonicalIdSource.buildMatcher [ twice ] |> function Ok m -> m | Error e -> failwith e
-    matcher "555" |> should equal (Some (CanonicalId 12))
+let ``an episode without albums contributes nothing`` () =
+    let matcher = TkkgWebsiteCanonicalIdSource.toCanonicalId [ episode 5 []; fullEpisode ]
+    matcher "SPOT241" |> should equal (Some (CanonicalId 241))
 
 [<Fact>]
-let ``the same id on two different numbers is an error`` () =
-    let first = tkkgRecord 1 (Some "https://open.spotify.com/album/DUP") None None None
-    let second = tkkgRecord 2 (Some "https://open.spotify.com/album/DUP") None None None
-    match TkkgWebsiteCanonicalIdSource.buildMatcher [ first; second ] with
-    | Error message -> message.Contains("provider id DUP is used by records 1 and 2") |> should equal true
-    | Ok _ -> failwith "expected an error"
-
-[<Fact>]
-let ``a youtube browse id maps to the record number`` () =
-    let youtube = { tkkgRecord 9 None None None None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_la82gzBUhXv" }
-    TkkgWebsiteCanonicalIdSource.entries youtube |> okOf |> should equal [ "MPREb_la82gzBUhXv", 9 ]
-    let matcher = TkkgWebsiteCanonicalIdSource.buildMatcher [ youtube ] |> function Ok m -> m | Error e -> failwith e
-    matcher "MPREb_la82gzBUhXv" |> should equal (Some (CanonicalId 9))
-
-[<Fact>]
-let ``the same youtube id on two numbers is an error`` () =
-    let first = { tkkgRecord 1 None None None None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_dup" }
-    let second = { tkkgRecord 2 None None None None with YoutubeMusicUrl = Some "https://music.youtube.com/browse/MPREb_dup" }
-    match TkkgWebsiteCanonicalIdSource.buildMatcher [ first; second ] with
-    | Error message -> message.Contains("provider id MPREb_dup is used by records 1 and 2") |> should equal true
-    | Ok _ -> failwith "expected an error"
+let ``the same id on one episode from two providers maps to that episode`` () =
+    let twice = episode 12 [ ProviderKind.AppleMusic, "555"; ProviderKind.Deezer, "555" ]
+    TkkgWebsiteCanonicalIdSource.toCanonicalId [ twice ] "555" |> should equal (Some (CanonicalId 12))

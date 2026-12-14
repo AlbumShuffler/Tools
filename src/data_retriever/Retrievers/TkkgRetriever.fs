@@ -11,7 +11,7 @@ open KassettenWechsler.DataRetriever
 open KassettenWechsler.DataRetriever.Ids
 open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
-type Loaded = { Records: TkkgSnapshot.TkkgRecord list }
+type Loaded = { Episodes: TkkgEpisodes.TkkgEpisode list; Warnings: string list }
 
 let createPredefinedTkkgArtist contentId =
     let coverArt =
@@ -27,38 +27,26 @@ let private joinLines (errors: string seq) : string = String.Join(Environment.Ne
 
 
 /// <summary>
-/// Maps one record to an audiobook for the given provider. A null provider field is an unresolved record and gives None.
-/// A present URL that yields no id is an error.
+/// The audiobook of one episode for the given provider. None when the episode has no usable album there.
 /// </summary>
-let toAudiobook (kind: ProviderUrlIds.ProviderKind) (record: TkkgSnapshot.TkkgRecord) : Result<Outputs.Audiobook option, string> =
-    match TkkgSnapshot.providerUrl kind record with
-    | None -> Ok None
-    | Some url ->
-        match ProviderUrlIds.extractId kind url with
-        | Some id ->
-            Ok (Some { Outputs.Audiobook.Id = id
-                       Outputs.Audiobook.Name = record.Title
-                       Outputs.Audiobook.UrlToOpen = url
-                       Outputs.Audiobook.Images = []
-                       Outputs.Audiobook.Description = Some record.Description })
-        | None -> Error (TkkgSnapshot.unusableUrlError kind record.Number)
-
-
-let private audiobooksOf (kind: ProviderUrlIds.ProviderKind) (records: TkkgSnapshot.TkkgRecord list) : Result<Outputs.Audiobook list, string> =
-    records
-    |> List.map (toAudiobook kind)
-    |> List.sequenceResultA
-    |> Result.mapError joinLines
-    |> Result.map (List.choose id)
+let toAudiobook (kind: ProviderUrlIds.ProviderKind) (episode: TkkgEpisodes.TkkgEpisode) : Outputs.Audiobook option =
+    episode.Albums
+    |> Map.tryFind kind
+    |> Option.map (fun album ->
+        { Outputs.Audiobook.Id = album.Id
+          Outputs.Audiobook.Name = episode.Title
+          Outputs.Audiobook.UrlToOpen = album.Url
+          Outputs.Audiobook.Images = []
+          Outputs.Audiobook.Description = Some episode.Description })
 
 
 /// <summary>
-/// Maps all records for one provider and applies the source filters (D3).
+/// Maps all episodes for one provider and applies the source filters (D3).
 /// </summary>
-let retrieveFrom (kind: ProviderUrlIds.ProviderKind) (records: TkkgSnapshot.TkkgRecord list) (source: Inputs.Source)
-    : Result<Intermediate.Artist * Outputs.Audiobook list, string> =
-    audiobooksOf kind records
-    |> Result.map (fun books -> createPredefinedTkkgArtist source.ContentId, AudiobookFilter.applySourceFilters source books)
+let retrieveFrom (kind: ProviderUrlIds.ProviderKind) (episodes: TkkgEpisodes.TkkgEpisode list) (source: Inputs.Source)
+    : Intermediate.Artist * Outputs.Audiobook list =
+    createPredefinedTkkgArtist source.ContentId,
+    episodes |> List.choose (toAudiobook kind) |> AudiobookFilter.applySourceFilters source
 
 
 /// <summary>
@@ -73,7 +61,8 @@ let providerKindOf (providerId: string) : Result<ProviderUrlIds.ProviderKind, st
 
 
 /// <summary>
-/// Reads the settings, fetches and decodes the records file. Never throws and never returns a faulted task.
+/// Reads the settings, fetches, decodes and checks the records file, then applies the loss guard.
+/// Never throws and never returns a faulted task. A guard breach lists the breaches, then every warning.
 /// </summary>
 let loadWith (lookup: string -> string option) (client: HttpClient) : Task<Result<Loaded, string>> =
     task {
@@ -82,8 +71,11 @@ let loadWith (lookup: string -> string option) (client: HttpClient) : Task<Resul
                 taskResult {
                     let! source = SnapshotConfig.load lookup |> Result.mapError joinLines
                     let! json = GitHubContents.fetchRecordsFile client source
-                    let! records = TkkgSnapshot.decode json |> Result.mapError joinLines
-                    return { Records = records }
+                    let! decoded = TkkgSnapshot.decode json |> Result.mapError joinLines
+                    let built = TkkgEpisodes.build decoded.Records
+                    let warnings = decoded.Dropped @ built.Warnings
+                    do! LossGuard.check LossGuard.defaultLimits decoded built |> Result.mapError (fun breaches -> joinLines (breaches @ warnings))
+                    return { Episodes = built.Episodes; Warnings = warnings }
                 }
         with ex ->
             return Error $"TKKG snapshot could not be loaded: %s{ex.GetType().Name}"
@@ -118,5 +110,5 @@ let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Interme
     taskResult {
         let! kind = providerKindOf source.ProviderId
         let! loaded = getSnapshot client
-        return! retrieveFrom kind loaded.Records source
+        return retrieveFrom kind loaded.Episodes source
     }
