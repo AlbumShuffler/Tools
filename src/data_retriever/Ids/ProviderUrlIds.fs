@@ -90,6 +90,11 @@ let private extractGenericId (kind: ProviderKind) (segments: string[]) : string 
         singleSegmentId segments[index + 1 ..]
         |> Option.filter (fun id -> isValidId kind id && not (List.contains id markers))
 
+let isHttpsUrl (text: string) : bool =
+    match Uri.TryCreate(text, UriKind.Absolute) with
+    | true, uri -> uri.Scheme = Uri.UriSchemeHttps
+    | _ -> false
+
 /// <summary>
 /// Extracts the provider's album id from a stored record URL. Returns None unless the URL is an https album link on an allowed host
 /// whose id is the last meaningful segment of the album path.

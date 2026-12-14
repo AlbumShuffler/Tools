@@ -116,7 +116,7 @@ let ``a number that is not a positive integer is rejected`` (value: string) =
 [<InlineData("99999999999999999999999")>]
 let ``an integer outside the int32 range is reported as out of range`` (value: string) =
     let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "number" value) ]))
-    errors |> should equal [ "TKKG record 0 dropped: 'number' is out of range for a 32-bit integer" ]
+    errors |> should equal [ "TKKG entry #1 dropped: 'number' is out of range for a 32-bit integer" ]
 
 [<Fact>]
 let ``duplicate numbers drop every entry with that number`` () =
@@ -124,13 +124,13 @@ let ``duplicate numbers drop every entry with that number`` () =
     let decoded = TkkgSnapshot.decode (arrayJson [ recordJson defaults; other; recordJson defaults ]) |> Result.defaultWith (fun e -> failwith $"%A{e}")
     decoded.Records |> List.map _.Number |> should equal [ 242 ]
     decoded.EntryCount |> should equal 3
-    decoded.Dropped |> should equal [ "TKKG record 0 (number 241) dropped: duplicate number 241"; "TKKG record 2 (number 241) dropped: duplicate number 241" ]
+    decoded.Dropped |> should equal [ "TKKG entry #1 (number 241) dropped: duplicate number 241"; "TKKG entry #3 (number 241) dropped: duplicate number 241" ]
 
 [<Fact>]
 let ``a duplicate is reported even when its twin has another invalid field`` () =
     let twin = recordJson (withField "title" "\"\"")
     let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson defaults; twin ]))
-    errors |> should equal [ "TKKG record 0 (number 241) dropped: duplicate number 241"; "TKKG record 1 (number 241) dropped: duplicate number 241; 'title' must not be blank" ]
+    errors |> should equal [ "TKKG entry #1 (number 241) dropped: duplicate number 241"; "TKKG entry #2 (number 241) dropped: duplicate number 241; 'title' must not be blank" ]
 
 [<Fact>]
 let ``a blank title or description is rejected`` () =
@@ -142,7 +142,7 @@ let ``a blank title or description is rejected`` () =
 [<Fact>]
 let ``a http linkfire url drops the record`` () =
     let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "linkfire_url" "\"http://lnk.to/x\"") ]))
-    errors |> should equal [ "TKKG record 0 (number 241) dropped: 'linkfire_url' must be null or an absolute https URL" ]
+    errors |> should equal [ "TKKG entry #1 (number 241) dropped: 'linkfire_url' must be null or an absolute https URL" ]
 
 [<Fact>]
 let ``a provider link is kept as stored; the link check belongs to the episode build`` () =
@@ -153,7 +153,7 @@ let ``a provider link is kept as stored; the link check belongs to the episode b
 [<Fact>]
 let ``a provider link that is not a string drops the record`` () =
     let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "deezer_url" "42") ]))
-    errors |> should equal [ "TKKG record 0 (number 241) dropped: 'deezer_url' must be null or a string" ]
+    errors |> should equal [ "TKKG entry #1 (number 241) dropped: 'deezer_url' must be null or a string" ]
 
 [<Fact>]
 let ``a bad record is dropped and the others are kept`` () =
@@ -161,7 +161,7 @@ let ``a bad record is dropped and the others are kept`` () =
     let decoded = TkkgSnapshot.decode (arrayJson [ recordJson defaults; bad ]) |> Result.defaultWith (fun e -> failwith $"%A{e}")
     decoded.Records |> List.map _.Number |> should equal [ 241 ]
     decoded.EntryCount |> should equal 2
-    decoded.Dropped |> should equal [ "TKKG record 1 (number 242) dropped: 'title' must be a non-null string" ]
+    decoded.Dropped |> should equal [ "TKKG entry #2 (number 242) dropped: 'title' must be a non-null string" ]
 
 [<Theory>]
 [<InlineData("\"2026-08-01T10:15:30+00:00\"")>]
@@ -201,7 +201,7 @@ let ``every problem of every record is collected in one run`` () =
 [<Fact>]
 let ``a non object element is rejected`` () =
     let errors = errorsOf (TkkgSnapshot.decode "[5]")
-    errors |> should equal [ "TKKG record 0 dropped: is not a JSON object" ]
+    errors |> should equal [ "TKKG entry #1 dropped: is not a JSON object" ]
 
 [<Fact>]
 let ``providerUrl returns the stored url for the matching provider`` () =

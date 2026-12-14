@@ -64,9 +64,10 @@ let providerKindOf (providerId: string) : Result<ProviderUrlIds.ProviderKind, st
 /// <summary>
 /// Reads the settings, fetches, decodes and checks the records file, then applies the loss guard.
 /// Never throws and never returns a faulted task. A guard breach lists the breaches, then every warning.
+/// Errors start with "TKKG snapshot: ", as they surface under Program's unrelated CLI step.
 /// </summary>
 let loadWith (lookup: string -> string option) (client: HttpClient) : Task<Result<Loaded, string>> =
-    task {
+    let loading = task {
         try
             return!
                 taskResult {
@@ -79,8 +80,9 @@ let loadWith (lookup: string -> string option) (client: HttpClient) : Task<Resul
                     return { Episodes = built.Episodes; Warnings = warnings }
                 }
         with ex ->
-            return Error $"TKKG snapshot could not be loaded: %s{ex.GetType().Name}"
+            return Error $"could not be loaded: %s{ex.GetType().Name}"
     }
+    loading |> TaskResult.mapError (fun error -> $"TKKG snapshot: %s{error}")
 
 
 /// <summary>
@@ -101,17 +103,19 @@ let getSnapshot : HttpClient -> Task<Result<Loaded, string>> =
 
 let private printWarnings (warnings: string list) : unit =
     if not warnings.IsEmpty then
+        let noun = if warnings.Length = 1 then "warning" else "warnings"
         AnsiConsole.WriteLine()
+        AnsiConsole.MarkupLineInterpolated($"[yellow]TKKG snapshot: {warnings.Length} {noun}[/]")
         for warning in warnings do
             AnsiConsole.MarkupLineInterpolated($"[yellow]WARNING[/] {warning}")
 
 
 /// <summary>
 /// Loads and validates the snapshot before any provider call, so a bad config or snapshot fails the run first, and prints
-/// its warnings. Call it once per run: a second call prints the warnings again.
+/// its warnings once per client: a second call returns the first result without printing again.
 /// </summary>
-let initialize (client: HttpClient) : Task<Result<unit, string>> =
-    getSnapshot client |> TaskResult.map (fun loaded -> printWarnings loaded.Warnings)
+let initialize : HttpClient -> Task<Result<unit, string>> =
+    memoByClient (fun client -> getSnapshot client |> TaskResult.map (fun loaded -> printWarnings loaded.Warnings))
 
 
 let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =

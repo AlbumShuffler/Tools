@@ -35,7 +35,7 @@ let private youtubeBrowseUrl = Regex(@"\Ahttps://music\.youtube\.com/browse/MPRE
 
 /// The album id of a stored link, or the reason it cannot be used. The reason never contains the URL.
 let private albumId (kind: ProviderKind) (url: string) : Result<string, string> =
-    if not (TkkgSnapshot.isHttpsUrl url) then Error "not an https URL"
+    if not (isHttpsUrl url) then Error "not an https URL"
     elif kind = ProviderKind.YoutubeMusic && not (youtubeBrowseUrl.IsMatch url) then Error "not a music.youtube.com browse URL"
     else extractId kind url |> Result.requireSome "not a valid album link"
 
@@ -67,12 +67,14 @@ let private conflicts (claims: Claim list) : (string * string) list =
         | owners -> Some (id, conflictWarning id owners (group |> List.map _.Kind |> List.distinct)))
 
 let private countLinks (stored: ProviderKind list) (kept: Claim list) : Map<ProviderKind, LinkCounts> =
-    let countOf kind kinds = kinds |> List.filter ((=) kind) |> List.length
-    let keptKinds = kept |> List.map _.Kind
+    let tally (kinds: ProviderKind list) = kinds |> List.countBy id |> Map.ofList
+    let countOf kind counts = counts |> Map.tryFind kind |> Option.defaultValue 0
+    let storedCounts = tally stored
+    let usableCounts = tally (kept |> List.map _.Kind)
     providerKinds
     |> List.map (fun kind ->
-        let nonNull = countOf kind stored
-        let usable = countOf kind keptKinds
+        let nonNull = countOf kind storedCounts
+        let usable = countOf kind usableCounts
         kind, { NonNull = nonNull; Usable = usable; Dropped = nonNull - usable })
     |> Map.ofList
 

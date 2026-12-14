@@ -244,7 +244,7 @@ Live data fails at `initialize` until step 5. This is loud and expected.
 | R2 | The memo is process-global | Tests use `loadWith`/`memoByClient` with fakes only (§7 rule) |
 | R3 | O2 hides data loss | Loss guards; one warning per drop; user follow-up with lnkto (§4) |
 | R4 | Guard thresholds tuned on today's data | Constants in `LossGuard.defaultLimits`; cheap to change |
-| R5 | A second `initialize` call would print the warnings again | Program calls it once; documented on the function |
+| R5 | A second `initialize` call would print the warnings again | Resolved after QA: `initialize` is memoised per client, so a second call prints nothing |
 
 ---
 

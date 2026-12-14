@@ -60,17 +60,12 @@ let private readText (key: string) (element: JsonElement) : Result<string, strin
             if String.IsNullOrWhiteSpace text then Error [ $"'%s{key}' must not be blank" ]
             else Ok text)
 
-let isHttpsUrl (text: string) : bool =
-    match Uri.TryCreate(text, UriKind.Absolute) with
-    | true, uri -> uri.Scheme = Uri.UriSchemeHttps
-    | _ -> false
-
 let private readOptionalUrl (key: string) (element: JsonElement) : Result<string option, string list> =
     property key element
     |> Result.bind (fun value ->
         match value.ValueKind with
         | JsonValueKind.Null -> Ok None
-        | JsonValueKind.String when isHttpsUrl (value.GetString()) -> Ok (Some (value.GetString()))
+        | JsonValueKind.String when ProviderUrlIds.isHttpsUrl (value.GetString()) -> Ok (Some (value.GetString()))
         | _ -> Error [ $"'%s{key}' must be null or an absolute https URL" ])
 
 /// Provider links are only shape-checked here; TkkgEpisodes.build checks each link and drops only that link.
@@ -115,10 +110,11 @@ let private rawNumber (element: JsonElement) : int option =
         | true, value when value.ValueKind = JsonValueKind.Number -> (match value.TryGetInt32() with | true, n -> Some n | _ -> None)
         | _ -> None
 
+/// The 1-based array position, so it cannot be mistaken for the episode number used in "record <number>" warnings.
 let private label (index: int) (element: JsonElement) : string =
     match rawNumber element with
-    | Some number -> $"record %i{index} (number %i{number})"
-    | None -> $"record %i{index}"
+    | Some number -> $"entry #%i{index + 1} (number %i{number})"
+    | None -> $"entry #%i{index + 1}"
 
 let private decodeRecord (element: JsonElement) : Result<TkkgRecord, string list> =
     if element.ValueKind <> JsonValueKind.Object then Error [ "is not a JSON object" ]

@@ -2,7 +2,7 @@
 
 **Version:** 0.3
 **Status:** Contract for implementation. Decisions marked `[Accepted]` are the user's; `[Proposed]` are mine and bind the engineer unless the user objects; `[Open]` items are in §14.
-**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4). Record checks split into `TkkgEpisodes.build` (links, conflicts, unmasked) and `LossGuard` (§3.1, §8, glossary §1.1). Bad-data policy O2 (D1, D1a): bad records and links are dropped with one warning each, printed once by `initialize`, and loss guards fail the run when too much is dropped (§4.2, §4.3, §7.2; TS-05, TS-14, TS-19, TS-26, TS-27 amended, TS-35 new, OQ-1 and OQ-5 resolved). QA follow-up: the guard also fails an empty or truncated file and a snapshot provider without stored links (§4.3, TS-35); cross-provider id collisions recorded as an accepted risk (TS-19, §8.2).
+**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4). Record checks split into `TkkgEpisodes.build` (links, conflicts, unmasked) and `LossGuard` (§3.1, §8, glossary §1.1). Bad-data policy O2 (D1, D1a): bad records and links are dropped with one warning each, printed once by `initialize`, and loss guards fail the run when too much is dropped (§4.2, §4.3, §7.2; TS-05, TS-14, TS-19, TS-26, TS-27 amended, TS-35 new, OQ-1 and OQ-5 resolved). QA follow-up: the guard also fails an empty or truncated file and a snapshot provider without stored links (§4.3, TS-35); cross-provider id collisions recorded as an accepted risk (TS-19, §8.2). Dropped-entry warnings name the 1-based array position (`entry #<n>`), link warnings the episode number (`record <n>`) (§4.2). Load errors start with `TKKG snapshot: `, and the warnings follow a `TKKG snapshot: <n> warnings` header; `initialize` is memoised, so a second call does not print again (§4.3, §5.2, §9.1, §11). `isHttpsUrl` lives in `ProviderUrlIds` (§7.1).
 **Changes in 0.2:** token variable renamed to `LINKFIRE_DATA_RETRIEVAL` (TS-32, supersedes the token name in TS-02); 401/404 messages aligned with the consumer spec (§4.1); deployment wiring in the Albums workflow and the executable name (§16, TS-33, TS-34); OQ-5 added.
 **Depends on:** lnkto `src/new_spec.md` v0.1 (§2 record schema, §2.1 providers, §2.2 stored-file validation, §3.1 invariants), lnkto `src/implementation_architecture.md` v0.1 (ADR-25, ADR-32).
 **Scope:** `tools/src/data_retriever` only. Spotify, Deezer and Tidal API paths are not changed beyond the shared filter helper (§6).
@@ -72,7 +72,7 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 |---|------|--------|----------------|------|--------|
 | 1 | `Constants.fs` | `Constants` | Unchanged. `TkkgSpotifyId`, `TkkgShortname` reused | P | unchanged |
 | 2 | `Ids/CanonicalId.fs` | `Ids.CanonicalId` | Unchanged | P | unchanged |
-| 3 | `Ids/ProviderUrlIds.fs` | `Ids.ProviderUrlIds` | `ProviderKind`, `extractId` (§7) | P | NEW |
+| 3 | `Ids/ProviderUrlIds.fs` | `Ids.ProviderUrlIds` | `ProviderKind`, `extractId`, `isHttpsUrl` (§7) | P | NEW |
 | 4 | `Retrievers/RetrieverIds.fs` | | Unchanged | P | unchanged |
 | 5 | `Retrievers/Retrievers.fs` | `Retrievers.Retrievers` | Unchanged (`Retriever` type) | P | unchanged |
 | 6 | `Retrievers/AudiobookFilter.fs` | `Retrievers.AudiobookFilter` | Shared filter helper (§6) | P | NEW |
@@ -181,7 +181,7 @@ val providerUrl : ProviderUrlIds.ProviderKind -> TkkgRecord -> string option
 
 `[Proposed]` `decode` follows lnkto's `RecordCodec` approach (`JsonDocument`, per-key `TryGetProperty`), not a DTO deserialiser. A DTO deserialiser cannot tell a missing key from an explicit `null`, and §2.2 needs that distinction.
 
-Validation rules (the lnkto §2.2 rules, restated). v0.3 (D1 = O2): only rule 1 and invalid JSON are file-level errors. Any other violation drops that array entry with **one** warning naming the record index and, when known, its `number`, with all of the entry's reasons joined by `; ` (e.g. `TKKG record 3 (number 241) dropped: 'title' must not be blank`). Dropped entries count against the record loss guard (§4.3).
+Validation rules (the lnkto §2.2 rules, restated). v0.3 (D1 = O2): only rule 1 and invalid JSON are file-level errors. Any other violation drops that array entry with **one** warning naming its 1-based position in the array and, when known, its `number`, with all of the entry's reasons joined by `; ` (e.g. `TKKG entry #4 (number 241) dropped: 'title' must not be blank`). `entry #<n>` is always the array position; `record <n>` (§7.2) is always the episode number. Dropped entries count against the record loss guard (§4.3).
 
 1. Top level is a JSON array. `[]` is valid.
 2. Each element is an object containing all ten keys: `number`, `title`, `description`, `linkfire_url`, `spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url`, `last_checked`. A missing key is invalid. (The implemented set is `decodeRecord` in `Retrievers/Tkkg/TkkgSnapshot.fs`. lnkto's `youtube_list_id`, §15.2, is not one of them.)
@@ -205,7 +205,7 @@ The consumer does not check provider links here. `TkkgEpisodes.build` checks eac
 
 Together these make the guard's promise true: bad data never shrinks the output silently. Every breach is reported, links first (in `ProviderKind` order), then the entry count, then dropped records.
 
-A breach fails the load like any other error (exit 1, before any provider call, no files). The error lists the breaches, then every warning. Transport, auth, config and file-level errors always fail. When the guard passes, `TkkgRetriever.initialize` prints each warning once, before the progress display; `getSnapshot`, `retriever` and `createCanonicalIdSource` never print.
+A breach fails the load like any other error (exit 1, before any provider call, no files). The error lists the breaches, then every warning. Transport, auth, config and file-level errors always fail. Every load error starts with `TKKG snapshot: `, because Program prints it under its unrelated "Trying to get cli arguments" step. When the guard passes, `TkkgRetriever.initialize` prints a `TKKG snapshot: <n> warnings` header, then each warning once, before the progress display. `initialize` is memoised per client, so a second call prints nothing; `getSnapshot`, `retriever` and `createCanonicalIdSource` never print.
 
 Live data at v0.3 (142 records): 5 warnings, 0 records dropped; Apple drops 3 links (202, and the shared id of 218/219), Amazon 2 (135, 229), Spotify 1 (151). Stored links: Amazon 86, Apple 141, YouTube Music 23, all above zero; 142 entries, above the minimum of 100. All within the guards. The user reports these to lnkto for correction.
 
@@ -245,7 +245,7 @@ Justification for failing early:
 - A silent skip would drop TKKG audiobooks from Amazon/Apple/YouTube output, or ship TKKG output without descriptions. Both are silent data loss.
 - The existing pipeline already turns any retriever `Error` into a whole-run failure (`operate` uses `List.sequenceTaskResultA`). Failing at startup costs nothing and spares the Spotify rate limit.
 
-Error text: `"TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO; missing: LINKFIRE_DATA_RETRIEVAL"`.
+Error text: `"TKKG snapshot: TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO; missing: LINKFIRE_DATA_RETRIEVAL"` (`loadWith` adds the `TKKG snapshot: ` prefix to every error).
 
 Exit code: 1, through the existing `TaskResult.defaultWith` in `main`.
 
@@ -299,6 +299,9 @@ type ProviderKind = Spotify | AppleMusic | AmazonMusic | Deezer | YoutubeMusic
 
 /// Some id if the URL is an https URL on an allowed host for the provider, has an album path, and the id has the expected form.
 val extractId : ProviderKind -> url: string -> string option
+
+/// Uri.TryCreate absolute and scheme Uri.UriSchemeHttps. Shared by TkkgSnapshot (linkfire_url) and TkkgEpisodes (provider links).
+val isHttpsUrl : string -> bool
 ```
 
 Algorithm (pure, no exceptions):
@@ -395,12 +398,12 @@ val retrieveFrom : ProviderUrlIds.ProviderKind -> TkkgEpisodes.TkkgEpisode list 
 val providerKindOf : string -> Result<ProviderUrlIds.ProviderKind, string>
 
 /// settings -> GitHub read -> decode -> build -> LossGuard.check defaultLimits. Never throws, never faults;
-/// string-list errors joined with Environment.NewLine. A guard breach lists the breaches, then every warning.
+/// string-list errors joined with Environment.NewLine, prefixed "TKKG snapshot: ". A guard breach lists the breaches, then every warning.
 val loadWith : (string -> string option) -> HttpClient -> Task<Result<Loaded, string>>
 /// ConcurrentDictionary<HttpClient, Lazy<Task<'a>>> (ExecutionAndPublication): one call per client.
 val memoByClient : (HttpClient -> Task<'a>) -> (HttpClient -> Task<'a>)
 val getSnapshot : HttpClient -> Task<Result<Loaded, string>>          // memoByClient (loadWith SnapshotConfig.environmentLookup)
-val initialize : HttpClient -> Task<Result<unit, string>>              // called once, by Program.configureRetrievers
+val initialize : HttpClient -> Task<Result<unit, string>>              // by Program.configureRetrievers; memoByClient, prints the warnings once
 val retriever : HttpClient -> Inputs.Source -> Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>>
 ```
 
@@ -482,7 +485,7 @@ Not removed (verified used or intentionally kept):
 | `TkkgEpisodes.build` (P) | `Built` (never fails) | Bad links and conflicts become warnings and counts |
 | `LossGuard.check` (P) | `Result<unit, string list>` | One message per breach |
 | `TkkgRetriever.retrieveFrom` (P) | plain value | Cannot fail |
-| `TkkgRetriever.loadWith` / `getSnapshot` / `initialize` | `Task<Result<_, string>>` | Every exception caught; never a faulted task |
+| `TkkgRetriever.loadWith` / `getSnapshot` / `initialize` | `Task<Result<_, string>>` | Every exception caught; never a faulted task. Every error starts with `TKKG snapshot: ` |
 | `ProviderUrlIds.extractId` (P) | `option` | Failure is `None`; `TkkgEpisodes.build` turns it into a link warning with record context |
 | `TkkgWebsiteCanonicalIdSource.toCanonicalId` (P) | plain matcher | Cannot fail |
 | `Program.fs` | `TaskResult` with `TaskResult.mapError List.singleton`; `TaskResult.defaultWith` prints and returns 1 | As origin/main; `configureRetrievers` is now a `TaskResult` |
@@ -513,7 +516,7 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | `Retrievers.AudiobookFilter` | pure | Exact id match; name substring case-sensitive (`"Folge"` does not match `"folge"`); empty lists = identity; `applySourceFilters` equals `filterItems` on the source's lists |
 | `Retrievers.Tkkg.TkkgEpisodes.build` (v0.3) | pure | The live defect shapes as a table (drops, warnings, counts); conflict found while other links are bad; same id on one record accepted; warnings contain no URL |
 | `Retrievers.Tkkg.LossGuard.check` (v0.3) | pure | Each guard at and one above its limit; `Usable = 0`; `EntryCount` 99 fails and 100 passes, `[]` fails; a required provider with `NonNull` 0 fails and 1 passes, also when missing from the counts; Spotify and Deezer with `NonNull = 0` ignored; `defaultLimits` |
-| `Retrievers.TkkgRetriever` | pure + fakes | `retrieveFrom` per kind including filters; `providerKindOf` case-insensitive; `loadWith` with a fake handler and lookup (missing settings make no HTTP call, throwing handler or lookup gives `Error`, errors joined, guard breach lists warnings); `memoByClient` (3 concurrent callers, 1 call; another client, a new call). No test calls `getSnapshot`, `initialize`, `retriever` or `createCanonicalIdSource`: they read the process env and the shared memo |
+| `Retrievers.TkkgRetriever` | pure + fakes | `retrieveFrom` per kind including filters; `providerKindOf` case-insensitive; `loadWith` with a fake handler and lookup (missing settings make no HTTP call, throwing handler or lookup gives `Error`, errors joined, guard breach lists warnings); `memoByClient` (3 callers released together by a `Barrier`, 1 call; the factory waits, bounded, for all callers, so a racy memo counts 3; another client, a new call). No test calls `getSnapshot`, `initialize`, `retriever` or `createCanonicalIdSource`: they read the process env and the shared memo |
 | `Metadata.TkkgWebsiteCanonicalIdSource` | pure | `toCanonicalId` over episodes: every provider id maps to the number; episode without albums contributes nothing; empty list matches nothing; unknown id gives `None`; `identifier = "tkkg_website"` |
 | `Program` wiring | existing style | `Tests.fs` as origin/main (`initRequiredCanonicalIdSources`) |
 

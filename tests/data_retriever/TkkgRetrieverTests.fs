@@ -180,7 +180,14 @@ let ``loadWith reads, fetches and decodes the records file`` () =
 let ``loadWith with missing settings fails before any http call`` () =
     let calls, result = load (lookupOf []) (contentsReply "[]")
     calls |> should equal 0
-    (errorOf result).Contains("LINKFIRE_DATA_RETRIEVAL") |> should equal true
+    errorOf result |> should equal "TKKG snapshot: TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO; missing: LINKFIRE_DATA_RETRIEVAL, LINKFIRE_GITHUB_REPO"
+
+[<Fact>]
+let ``loadWith marks a rejected token as a snapshot error without echoing the token`` () =
+    let error = load (lookupOf settings) (fun () -> new HttpResponseMessage(HttpStatusCode.Unauthorized)) |> snd |> errorOf
+    error.StartsWith("TKKG snapshot: ") |> should equal true
+    error.Contains("401") |> should equal true
+    error.Contains("ghp_secret_token") |> should equal false
 
 [<Fact>]
 let ``loadWith joins several config errors into one message`` () =
@@ -193,26 +200,26 @@ let ``loadWith joins several config errors into one message`` () =
 let ``loadWith turns a throwing handler into an error`` () =
     let calls, result = load (lookupOf settings) (fun () -> raise (HttpRequestException "boom"))
     calls |> should equal 1
-    (errorOf result).Contains("HttpRequestException") |> should equal true
+    errorOf result |> should equal "TKKG snapshot: GitHub request failed: HttpRequestException"
 
 [<Fact>]
 let ``loadWith turns a throwing lookup into an error instead of a faulted task`` () =
     let calls, result = load (fun _ -> raise (InvalidOperationException "no env")) (contentsReply "[]")
     calls |> should equal 0
-    (errorOf result).Contains("InvalidOperationException") |> should equal true
+    errorOf result |> should equal "TKKG snapshot: could not be loaded: InvalidOperationException"
 
 [<Fact>]
 let ``loadWith keeps the warnings of records dropped within the limit`` () =
     let loaded = load (lookupOf settings) (contentsReply (fileOf (validRecords @ [ "5"; "6" ]))) |> snd |> okOf
     loaded.Episodes.Length |> should equal 100
-    loaded.Warnings |> should equal [ "TKKG record 100 dropped: is not a JSON object"; "TKKG record 101 dropped: is not a JSON object" ]
+    loaded.Warnings |> should equal [ "TKKG entry #101 dropped: is not a JSON object"; "TKKG entry #102 dropped: is not a JSON object" ]
 
 [<Fact>]
 let ``loadWith fails when too many records are dropped and lists them, joined, without the token`` () =
     let error = load (lookupOf settings) (contentsReply (fileOf (validRecords @ List.replicate 6 "5"))) |> snd |> errorOf
     let lines = error.Split(Environment.NewLine)
     lines.Length |> should equal 7
-    lines[0] |> should equal "TKKG records: 6 of 106 dropped, more than the limit of 5"
+    lines[0] |> should equal "TKKG snapshot: TKKG records: 6 of 106 dropped, more than the limit of 5"
     error.Contains("ghp_secret_token") |> should equal false
 
 [<Fact>]
@@ -231,13 +238,13 @@ let ``loadWith fails on an empty records file`` () =
 [<Fact>]
 let ``loadWith fails on a truncated records file`` () =
     let error = load (lookupOf settings) (contentsReply (fileOf validRecords.Tail)) |> snd |> errorOf
-    error |> should equal "TKKG records: the file has 99 entries, fewer than the minimum of 100"
+    error |> should equal "TKKG snapshot: TKKG records: the file has 99 entries, fewer than the minimum of 100"
 
 [<Fact>]
 let ``loadWith fails when a provider served from the snapshot has no stored links`` () =
     let json = Text.RegularExpressions.Regex.Replace(fileOf validRecords, "\"https://music\\.youtube\\.com/[^\"]+\"", "null")
     let error = load (lookupOf settings) (contentsReply json) |> snd |> errorOf
-    error |> should equal "TKKG YouTube Music: no stored links, the provider is served from the snapshot"
+    error |> should equal "TKKG snapshot: TKKG YouTube Music: no stored links, the provider is served from the snapshot"
 
 [<Fact>]
 let ``every provider served from the snapshot is required by the default loss limits`` () =
@@ -248,17 +255,25 @@ let ``every provider served from the snapshot is required by the default loss li
 
 [<Fact>]
 let ``memoByClient runs once for concurrent callers of one client and again for another client`` () =
+    let callers = 3
     let calls = ref 0
-    let gate = TaskCompletionSource<int>()
-    let counting (_: HttpClient) : Task<int> =
-        Interlocked.Increment calls |> ignore
-        gate.Task
-    let memo = TkkgRetriever.memoByClient counting
     use first = new HttpClient()
     use second = new HttpClient()
-    let callers = [| for _ in 1 .. 3 -> Task.Run<int>(fun () -> memo first) |]
-    gate.SetResult 7
-    Task.WhenAll(callers).GetAwaiter().GetResult() |> should equal [| 7; 7; 7 |]
+    use start = new Barrier(callers)
+    use entered = new CountdownEvent(callers)
+    let counting (client: HttpClient) : Task<int> =
+        Interlocked.Increment calls |> ignore
+        if obj.ReferenceEquals(client, first) then
+            entered.Signal() |> ignore
+            // A correct memo lets one caller in, so this wait runs out. A racy memo lets all callers in, each one counted.
+            entered.Wait(TimeSpan.FromMilliseconds 500.0) |> ignore
+        Task.FromResult 7
+    let memo = TkkgRetriever.memoByClient counting
+    let call () =
+        start.SignalAndWait()
+        (memo first).GetAwaiter().GetResult()
+    let results = [| for _ in 1 .. callers -> Task.Factory.StartNew<int>(call, TaskCreationOptions.LongRunning) |]
+    Task.WhenAll(results).GetAwaiter().GetResult() |> should equal [| 7; 7; 7 |]
     calls.Value |> should equal 1
     (memo second).GetAwaiter().GetResult() |> should equal 7
     calls.Value |> should equal 2
