@@ -55,6 +55,19 @@ let ``a live link shape is kept or dropped with one warning`` (provider: string,
     built.Warnings.Length |> should equal (if kept then 0 else 1)
     if not kept then built.Warnings.Head |> should equal $"TKKG record 7: %s{displayName kind} link dropped, not a valid album link"
 
+[<Theory>]
+[<InlineData("spotify", "http://open.spotify.com/album/abc", "not an https URL")>]
+[<InlineData("deezer", "not a url", "not an https URL")>]
+[<InlineData("youtube", "https://music.youtube.com/playlist?list=OLAK5uy_abc", "not a music.youtube.com browse URL")>]
+[<InlineData("youtube", "https://music.youtube.com/browse/MPREb_abc?si=1", "not a music.youtube.com browse URL")>]
+[<InlineData("youtube", "https://music.youtube.com/browse/PLabc", "not a music.youtube.com browse URL")>]
+[<InlineData("apple", "https://music.apple.com/album/some-title/1000000001", "not a valid album link")>]
+let ``a dropped link names the record, the provider and the reason`` (provider: string, url: string, reason: string) =
+    let kind = kindOf provider
+    let built = TkkgEpisodes.build [ record 9 |> withLink kind url ]
+    built.Warnings |> should equal [ $"TKKG record 9: %s{displayName kind} link dropped, %s{reason}" ]
+    built.Episodes.Head.Albums.IsEmpty |> should equal true
+
 let private liveLike =
     [ record 130 |> withLink ProviderKind.AppleMusic "https://music.apple.com/album/1000000130"
       record 135 |> withLink ProviderKind.AmazonMusic "https://music.amazon.de/search/tkkg%20folge%20135?filter=IsLibrary"

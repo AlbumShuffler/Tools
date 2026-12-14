@@ -6,6 +6,7 @@ open System.Net.Http
 open System.Threading
 open System.Threading.Tasks
 open FsToolkit.ErrorHandling
+open Spectre.Console
 open KassettenWechsler.Shared
 open KassettenWechsler.DataRetriever
 open KassettenWechsler.DataRetriever.Ids
@@ -98,12 +99,19 @@ let getSnapshot : HttpClient -> Task<Result<Loaded, string>> =
     memoByClient (loadWith SnapshotConfig.environmentLookup)
 
 
+let private printWarnings (warnings: string list) : unit =
+    if not warnings.IsEmpty then
+        AnsiConsole.WriteLine()
+        for warning in warnings do
+            AnsiConsole.MarkupLineInterpolated($"[yellow]WARNING[/] {warning}")
+
+
 /// <summary>
-/// Loads and validates the snapshot before any provider call, so a bad config or snapshot fails the run first.
-/// Call it once per run.
+/// Loads and validates the snapshot before any provider call, so a bad config or snapshot fails the run first, and prints
+/// its warnings. Call it once per run: a second call prints the warnings again.
 /// </summary>
 let initialize (client: HttpClient) : Task<Result<unit, string>> =
-    getSnapshot client |> TaskResult.ignore
+    getSnapshot client |> TaskResult.map (fun loaded -> printWarnings loaded.Warnings)
 
 
 let retriever (client: HttpClient) (source: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =

@@ -197,10 +197,17 @@ let ``loadWith turns a throwing lookup into an error instead of a faulted task``
     (errorOf result).Contains("InvalidOperationException") |> should equal true
 
 [<Fact>]
-let ``loadWith reports decode errors joined, without the token`` () =
-    let _, result = load (lookupOf settings) (contentsReply "[5, 6]")
-    let error = errorOf result
-    error.Split(Environment.NewLine).Length |> should equal 2
+let ``loadWith keeps the warnings of records dropped within the limit`` () =
+    let loaded = load (lookupOf settings) (contentsReply "[5, 6]") |> snd |> okOf
+    loaded.Episodes |> List.isEmpty |> should equal true
+    loaded.Warnings |> should equal [ "TKKG record 0 dropped: is not a JSON object"; "TKKG record 1 dropped: is not a JSON object" ]
+
+[<Fact>]
+let ``loadWith fails when too many records are dropped and lists them, joined, without the token`` () =
+    let error = load (lookupOf settings) (contentsReply "[5, 6, 7, 8]") |> snd |> errorOf
+    let lines = error.Split(Environment.NewLine)
+    lines.Length |> should equal 5
+    lines[0] |> should equal "TKKG records: 4 of 4 dropped, more than the limit of 3"
     error.Contains("ghp_secret_token") |> should equal false
 
 [<Fact>]

@@ -2,7 +2,7 @@
 
 **Version:** 0.3
 **Status:** Contract for implementation. Decisions marked `[Accepted]` are the user's; `[Proposed]` are mine and bind the engineer unless the user objects; `[Open]` items are in §14.
-**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4). Record checks split into `TkkgEpisodes.build` (links, conflicts, unmasked) and `LossGuard` (§3.1, §8, glossary §1.1).
+**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4). Record checks split into `TkkgEpisodes.build` (links, conflicts, unmasked) and `LossGuard` (§3.1, §8, glossary §1.1). Bad-data policy O2 (D1, D1a): bad records and links are dropped with one warning each, printed once by `initialize`, and loss guards fail the run when too much is dropped (§4.2, §4.3, §7.2; TS-05, TS-14, TS-19, TS-26, TS-27 amended, TS-35 new, OQ-1 and OQ-5 resolved).
 **Changes in 0.2:** token variable renamed to `LINKFIRE_DATA_RETRIEVAL` (TS-32, supersedes the token name in TS-02); 401/404 messages aligned with the consumer spec (§4.1); deployment wiring in the Albums workflow and the executable name (§16, TS-33, TS-34); OQ-5 added.
 **Depends on:** lnkto `src/new_spec.md` v0.1 (§2 record schema, §2.1 providers, §2.2 stored-file validation, §3.1 invariants), lnkto `src/implementation_architecture.md` v0.1 (ADR-25, ADR-32).
 **Scope:** `tools/src/data_retriever` only. Spotify, Deezer and Tidal API paths are not changed beyond the shared filter helper (§6).
@@ -79,7 +79,7 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 | 7 | `Retrievers/DreiMetaDaten.fs` | | Drop local `filterItems`; call shared helper | P/I/O (existing) | changed |
 | 8 | `Retrievers/Tkkg/SnapshotConfig.fs` | `Retrievers.Tkkg.SnapshotConfig` | Env-var config parse and `SecretToken` (§5) | P | NEW |
 | 9 | `Retrievers/Tkkg/GitHubContents.fs` | `Retrievers.Tkkg.GitHubContents` | Contents API GET, base64 decode (§4.1) | I/O (thin) | NEW |
-| 10 | `Retrievers/Tkkg/TkkgSnapshot.fs` | `Retrievers.Tkkg.TkkgSnapshot` | `TkkgRecord`, `Decoded`, strict `decode` (§4.2), `providerUrl` accessor | P | NEW |
+| 10 | `Retrievers/Tkkg/TkkgSnapshot.fs` | `Retrievers.Tkkg.TkkgSnapshot` | `TkkgRecord`, `Decoded`, `decode` with record-level drops (§4.2), `providerUrl` accessor | P | NEW |
 | 10a | `Retrievers/Tkkg/TkkgEpisodes.fs` | `Retrievers.Tkkg.TkkgEpisodes` | `TkkgEpisode`, `build`: per-link checks, id conflicts over all extractable ids, warnings, `LinkCounts` per provider (v0.3) | P | NEW |
 | 10b | `Retrievers/Tkkg/LossGuard.fs` | `Retrievers.Tkkg.LossGuard` | `LossLimits`, `defaultLimits`, `check` on dropped links and records (v0.3) | P | NEW |
 | 11 | `Retrievers/TkkgRetriever.fs` | `Retrievers.TkkgRetriever` | Owns the TKKG source: memoised load (`getSnapshot`, `initialize`), pure record → Audiobook mapping with filters (`retrieveFrom`), `retriever client s`; `createPredefinedTkkgArtist` kept | I/O edge + P core | REWRITTEN (scraper removed) |
@@ -181,19 +181,29 @@ val providerUrl : ProviderUrlIds.ProviderKind -> TkkgRecord -> string option
 
 `[Proposed]` `decode` follows lnkto's `RecordCodec` approach (`JsonDocument`, per-key `TryGetProperty`), not a DTO deserialiser. A DTO deserialiser cannot tell a missing key from an explicit `null`, and §2.2 needs that distinction.
 
-Validation rules (the lnkto §2.2 rules, restated; each violation is one error string naming the record index and, when known, its `number`):
+Validation rules (the lnkto §2.2 rules, restated). v0.3 (D1 = O2): only rule 1 and invalid JSON are file-level errors. Any other violation drops that array entry with **one** warning naming the record index and, when known, its `number`, with all of the entry's reasons joined by `; ` (e.g. `TKKG record 3 (number 241) dropped: 'title' must not be blank`). Dropped entries count against the record loss guard (§4.3).
 
 1. Top level is a JSON array. `[]` is valid.
 2. Each element is an object containing all ten keys: `number`, `title`, `description`, `linkfire_url`, `spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url`, `last_checked`. A missing key is invalid. (The implemented set is `decodeRecord` in `Retrievers/Tkkg/TkkgSnapshot.fs`. lnkto's `youtube_list_id`, §15.2, is not one of them.)
 3. Explicit `null` is allowed only for `linkfire_url`, `spotify_url`, `apple_music_url`, `amazon_music_url`, `deezer_url`, `youtube_music_url`, `last_checked`. `null` for `number`, `title` or `description` is invalid.
-4. `number` is a JSON integer, `> 0` (lnkto `RecordCodec` invariant), unique within the file. An integer outside the int32 range is reported as out of range, not as "not an integer". Uniqueness is checked on the raw number of every array entry that carries one, including entries that fail another rule, so a duplicate is never hidden by its twin's other errors.
+4. `number` is a JSON integer, `> 0` (lnkto `RecordCodec` invariant), unique within the file. An integer outside the int32 range is reported as out of range, not as "not an integer". Uniqueness is checked on the raw number of every array entry that carries one, including entries that fail another rule, so a duplicate is never hidden by its twin's other errors. v0.3: a duplicate number drops **every** entry with that number.
 5. `title` and `description` are strings, non-blank after trim (lnkto `RecordCodec`).
-6. Each non-null URL field is a string that parses as an absolute URI with scheme `https`. `[Proposed]`: https only, per §2.2. lnkto's `RecordCodec` currently also accepts `http`. The consumer is stricter on purpose; an `http` record would fail loudly.
+6. `linkfire_url`, if non-null, is a string that parses as an absolute URI with scheme `https`. The five provider URL fields must be `string | null` here; their https rule (TS-06), host and form are checked per link in `TkkgEpisodes.build` (v0.3), where a bad link drops only that link. lnkto's `RecordCodec` currently also accepts `http`; the consumer is stricter on purpose.
 7. `last_checked`, if non-null, matches exactly `yyyy-MM-ddTHH:mm:ssZ` (`DateTimeOffset.TryParseExact` with `AssumeUniversal`), per §2.2.
 8. `last_checked` must be `null` when `linkfire_url` is `null` (lnkto §3.1 invariant, checked by lnkto's `RecordCodec`). `[Proposed]`
 9. Unknown keys are ignored. `[Proposed]`: forward compatibility with lnkto additions.
 
-The consumer does not check the host of provider fields here. Host and ID checks happen in ID extraction (§7), where a wrong host yields `None` and then `Error` under ADR TS-14.
+The consumer does not check provider links here. `TkkgEpisodes.build` checks each one: https (TS-06), the YouTube browse form without query (TS-27), then `ProviderUrlIds.extractId` (§7: host, path, id). A failing link is dropped with one warning `TKKG record <n>: <provider> link dropped, <reason>` (TS-14). Warnings never contain a URL, a query or the token.
+
+### 4.3 Loss guards (`Retrievers/Tkkg/LossGuard.fs`, P) `[Accepted]` (v0.3, D1a, TS-35)
+
+`LossGuard.check limits decoded built` runs after `build`. A limit is `Math.Max(absolute, n * percent / 100)` (integer division). `defaultLimits = { LinksAbsolute = 5; LinksPercent = 5; RecordsAbsolute = 3; RecordsPercent = 5 }`. The check fails:
+- for a provider with `NonNull >= 1` stored links, when `Usable = 0`, or when `Dropped > Math.Max(5, NonNull * 5 / 100)`; a provider without stored links is ignored;
+- when the dropped records exceed `Math.Max(3, EntryCount * 5 / 100)`.
+
+A breach fails the load like any other error (exit 1, before any provider call, no files). The error lists the breaches, then every warning. Transport, auth, config and file-level errors always fail. When the guard passes, `TkkgRetriever.initialize` prints each warning once, before the progress display; `getSnapshot`, `retriever` and `createCanonicalIdSource` never print.
+
+Live data at v0.3 (142 records): 5 warnings, 0 records dropped; Apple drops 3 links (202, and the shared id of 218/219), Amazon 2 (135, 229), Spotify 1 (151). All within the guards. The user reports these to lnkto for correction.
 
 ---
 
@@ -308,9 +318,9 @@ Notes:
 - The "segment after marker, nothing after it" rule (step 3) is what rejects track, playlist and extra-segment URLs for every kind in the table. The host check rejects non-album hosts. The YouTube kind has its own path rule (§15.3).
 - Exact host match only. `evil-open.spotify.com`, `open.spotify.com.evil.net` and `http://` are `None`. This mirrors `Core/Providers.fs` in lnkto (ADR-31).
 
-### 7.2 Behaviour on `None` for a present URL `[Proposed]` (ADR TS-14)
+### 7.2 Behaviour on `None` for a present URL (ADR TS-14, amended v0.3)
 
-A record whose provider field is non-null but whose URL yields no id is an **error**, not a silent skip. The run fails with a message naming the record number and the provider. Silent skip is reserved for null fields (unresolved records, §9 rule).
+A record whose provider field is non-null but whose URL yields no id loses that link, with one warning naming the record number, the provider and the reason (`TKKG record 202: Apple Music link dropped, not a valid album link`). The record keeps its other links. It is not silent: the warning is printed, and the loss guard (§4.3) fails the run when a provider loses too many links. Null fields stay the only silent skip (unresolved records, TS-04).
 
 ---
 
@@ -462,12 +472,12 @@ Not removed (verified used or intentionally kept):
 |-------|------------|-------|
 | `SnapshotConfig.load` (P) | `Result<GitHubSource, string list>` | Missing or malformed variables, all collected |
 | `GitHubContents.fetchRecordsFile` (I/O) | `Task<Result<string, string>>` | Every exception caught inside. Messages carry status or exception type only |
-| `TkkgSnapshot.decode` (P) | `Result<TkkgRecord list, string list>` | All violations collected |
+| `TkkgSnapshot.decode` (P) | `Result<Decoded, string list>` | `Error` only for invalid JSON or a non-array top level; bad entries go to `Decoded.Dropped` |
 | `TkkgEpisodes.build` (P) | `Built` (never fails) | Bad links and conflicts become warnings and counts |
 | `LossGuard.check` (P) | `Result<unit, string list>` | One message per breach |
 | `TkkgRetriever.retrieveFrom` (P) | plain value | Cannot fail |
 | `TkkgRetriever.loadWith` / `getSnapshot` / `initialize` | `Task<Result<_, string>>` | Every exception caught; never a faulted task |
-| `ProviderUrlIds.extractId` (P) | `option` | Failure is `None`; the caller turns it into an `Error` with record context |
+| `ProviderUrlIds.extractId` (P) | `option` | Failure is `None`; `TkkgEpisodes.build` turns it into a link warning with record context |
 | `TkkgWebsiteCanonicalIdSource.toCanonicalId` (P) | plain matcher | Cannot fail |
 | `Program.fs` | `TaskResult` with `TaskResult.mapError List.singleton`; `TaskResult.defaultWith` prints and returns 1 | As origin/main; `configureRetrievers` is now a `TaskResult` |
 
@@ -491,14 +501,15 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | Module | Kind | Cases |
 |--------|------|-------|
 | `Ids.ProviderUrlIds.extractId` | pure table test | Each kind: valid album URL; `?si=` / `?i=` / `#frag` stripped; `http://` rejected; host lookalikes (`open.spotify.com.evil.net`, `evil-open.spotify.com`) rejected; artist and playlist paths rejected; wrong charset rejected; Apple legacy `geo.itunes.apple.com/…/id123` gives `123`; Apple `id` prefix absent on legacy host gives `None`; Deezer with locale segment; Amazon `albums` path |
-| `Retrievers.Tkkg.TkkgSnapshot.decode` | pure | Valid file; `[]` valid; top level not array; missing each key (one test per key or a theory); `null` in `number`/`title`/`description` rejected; `null` in nullable fields accepted; `number` 0 or negative, non-integer (`"241"`), duplicate; blank title; `http://` URL; bad `last_checked` format (`…+00:00`, missing `Z`); `last_checked` set with null `linkfire_url`; unknown key ignored; invalid JSON; all errors collected in one run |
+| `Retrievers.Tkkg.TkkgSnapshot.decode` | pure | Valid file; `[]` valid; top level not array and invalid JSON are errors; each record-level rule drops the record with one warning (v0.3): missing each key, `null` in `number`/`title`/`description`, `number` 0 or negative or non-integer, duplicates (every entry dropped), blank title, `http://` linkfire URL, non-string provider field, bad `last_checked` format, `last_checked` set with null `linkfire_url`; provider links kept as stored; unknown key ignored |
 | `Retrievers.Tkkg.SnapshotConfig.load` | pure | Missing token; missing repo; bad repo format; defaults for path and ref; bad path (leading `/`, `..`); `SecretToken.ToString()` does not contain the token |
 | `Retrievers.Tkkg.GitHubContents` | fake handler | Request: method GET, no body, URL shape incl. escaped path and `ref`, `Authorization` on the request, not on the client defaults. Status mapping 200/404/401/403/500. `encoding: "none"` rejected. Base64 with newlines decoded. Invalid base64 and invalid UTF-8 rejected. Timeout (cancelled task) gives `Error` with type name only |
 | `Retrievers.AudiobookFilter` | pure | Exact id match; name substring case-sensitive (`"Folge"` does not match `"folge"`); empty lists = identity; `applySourceFilters` equals `filterItems` on the source's lists |
-| `Retrievers.TkkgRetriever` | pure | Null provider field skipped (no error); present field mapped with `Id`, `Name`, `UrlToOpen`, `Description`; artist from `createPredefinedTkkgArtist`; unextractable URL gives `Error` naming record and provider; `Error` snapshot passes through |
-| Amazon/Apple TKKG arm | pure | Filter applied to TKKG books (ids and names); DDF arm not filtered twice (smoke test only) |
-| `Metadata.TkkgWebsiteCanonicalIdSource` | pure | Spotify, Apple, Amazon and Deezer ids each map to the record number; unresolved record contributes nothing; empty list gives a matcher returning `None`; same id on two numbers gives `Error`; same id on same number accepted; unknown id gives `None`; `identifier = "tkkg_website"` |
-| `Program` wiring | existing style | Extend the existing canonical-source test to show that `configureCanonicalIdSources` returns a matcher for `tkkg_website` built from a fixed snapshot (optional) |
+| `Retrievers.Tkkg.TkkgEpisodes.build` (v0.3) | pure | The live defect shapes as a table (drops, warnings, counts); conflict found while other links are bad; same id on one record accepted; warnings contain no URL |
+| `Retrievers.Tkkg.LossGuard.check` (v0.3) | pure | Each guard at and one above its limit; `Usable = 0`; provider with `NonNull = 0` ignored; `defaultLimits` |
+| `Retrievers.TkkgRetriever` | pure + fakes | `retrieveFrom` per kind including filters; `providerKindOf` case-insensitive; `loadWith` with a fake handler and lookup (missing settings make no HTTP call, throwing handler or lookup gives `Error`, errors joined, guard breach lists warnings); `memoByClient` (3 concurrent callers, 1 call; another client, a new call). No test calls `getSnapshot`, `initialize`, `retriever` or `createCanonicalIdSource`: they read the process env and the shared memo |
+| `Metadata.TkkgWebsiteCanonicalIdSource` | pure | `toCanonicalId` over episodes: every provider id maps to the number; episode without albums contributes nothing; empty list matches nothing; unknown id gives `None`; `identifier = "tkkg_website"` |
+| `Program` wiring | existing style | `Tests.fs` as origin/main (`initRequiredCanonicalIdSources`) |
 
 ### 12.3 Out of scope
 
@@ -516,8 +527,8 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | TS-02 | Config comes from env vars: token variable (name per TS-32), `LINKFIRE_GITHUB_REPO`. Positional CLI arguments do not change | Accepted; token name superseded by TS-32 | User decision 2 |
 | TS-03 | Optional `LINKFIRE_GITHUB_PATH` (default `data/records.json`) and `LINKFIRE_GITHUB_REF` (default `main`), same defaults as lnkto | Proposed | User asked for proposals |
 | TS-04 | Unresolved records (null provider field) are silently skipped. They are absent from that provider's output | Accepted | User decision 4 |
-| TS-05 | The snapshot is validated with lnkto §2.2 rules (restated in §4.2) plus RecordCodec invariants. Any violation fails the run | Accepted | User decision 3 |
-| TS-06 | Consumer requires `https` for URL fields (stricter than lnkto `RecordCodec`, which allows `http`) | Proposed | Follows §2.2 text |
+| TS-05 | The snapshot is validated with lnkto §2.2 rules (restated in §4.2) plus RecordCodec invariants. Any violation fails the run | **Superseded (v0.3, D1 = O2):** a violating record is dropped with a warning; the loss guards (TS-35) fail the run when too much is dropped. Reopening intended by the user | User decision 3 |
+| TS-06 | Consumer requires `https` for URL fields (stricter than lnkto `RecordCodec`, which allows `http`) | Proposed; rule kept. v0.3: for provider links it is checked in `TkkgEpisodes.build` and drops the link; for `linkfire_url` it drops the record | Follows §2.2 text |
 | TS-07 | `IgnoreIds` and `ItemNameFilter` are applied at the Amazon/Apple level after retrieval, not inside `TkkgRetriever` | **Superseded (v0.3, D3):** filters run in `TkkgRetriever.retrieveFrom`, like `DreiMetaDaten`. Reopening intended by the user | User decision 5 |
 | TS-08 | One shared `filterItems` helper (`Retrievers/AudiobookFilter.fs`), with the Spotify/DDF semantics verbatim. Used by Spotify, DreiMetaDaten, Amazon, Apple | Accepted | User decision 5 |
 | TS-09 | Deezer and Tidal keep inline filters (case-insensitive). Not migrated | Proposed | Their semantics differ, and the user limited the change to four call paths |
@@ -525,19 +536,20 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | TS-11 | `tkkg_website` is a real matcher built from the records: any provider id in a record's URL maps to `CanonicalId(number)`. Stub removed; follows `DmdCanonicalIdSource` shape | Accepted | User decision 7 |
 | TS-12 | Provider ID extraction: host exact-match, https only, album path marker, segment after the marker with nothing after it, query and fragment ignored, charset check (table §7.1) | Proposed | User asked for the rules to be decided and listed |
 | TS-13 | Apple legacy `geo.itunes.apple.com/…/id{n}` handling is preserved; the `id` prefix is required and stripped. A legacy id without the prefix is an error (TS-14) | Accepted (preservation) / Proposed (require rule) | User decision 8 requires preservation |
-| TS-14 | A non-null provider URL that yields no id is an error, not a skip. Null fields are the only silent skip | Proposed | Fail loudly; avoids silently dropping data |
+| TS-14 | A non-null provider URL that yields no id is an error, not a skip. Null fields are the only silent skip | **Amended (v0.3, D1):** the link is dropped with a warning (§7.2); loss guards bound the loss | Fail loudly; avoids silently dropping data |
 | TS-15 | Startup gate: the snapshot loads when the input has any TKKG content (`ShortName = tkkg` or `ContentId = TkkgSpotifyId`). When the gate is on and config or snapshot is invalid, the whole run fails before any network call. When off, nothing is read | **Amended (v0.3, D6):** kept in spirit. `TkkgRetriever.initialize`, called by `configureRetrievers`, loads and validates before any provider call; a bad config or snapshot fails the run first, exit 1, no files. No content gate (`needsTkkgSnapshot` deleted): every run needs the settings and makes the GET. Accepted by the user, may be revisited | §5.2 |
 | TS-16 | The snapshot is loaded once per run in `Program.fs` and shared by Amazon, Apple and the canonical source | **Amended (v0.3, D4):** loaded once into the memo in `TkkgRetriever` (`ConcurrentDictionary` + `Lazy`); `Program.fs` holds no snapshot | One GitHub read per run |
 | TS-17 | GitHub access: one GET on the Contents API, PAT in the per-request `Authorization` header only, 30 s timeout, no retry, base64 decode, UTF-8 strict | Proposed | Follows lnkto ADR-22, ADR-26, ADR-30 |
 | TS-18 | Files over 1 MB (`encoding: none`) are an error. The Contents API does not return them. Switching to the raw media type is a later change | Proposed | Stated limitation |
-| TS-19 | Canonical matcher conflicts (same provider id, different numbers) fail the build at startup. Matcher keyed by id string only; cross-provider numeric collisions accepted as a known risk | Proposed; **moved (v0.3):** the check runs in `TkkgEpisodes.build`, over all extractable ids (unmasked), not in `Program` | §8.2 |
+| TS-19 | Canonical matcher conflicts (same provider id, different numbers) fail the build at startup. Matcher keyed by id string only; cross-provider numeric collisions accepted as a known risk | Proposed; **moved (v0.3):** the check runs in `TkkgEpisodes.build`, over all extractable ids (unmasked), not in `Program`. **Amended (v0.3, D1):** the id is dropped from every claimant with one warning; loss guards bound the loss | §8.2 |
 | TS-20 | Tidal: lnkto has no Tidal field. TKKG-derived Tidal books get no canonical id and no description | Accepted (consequence) | See OQ-2 |
 | TS-21 | Removals per §10, including the HtmlAgilityPack package (no other user) | Accepted (Playwright, scraper) / Proposed (HtmlAgilityPack) | User decision 9 |
 | TS-22 | TKKG content id constant and Spotify/Deezer/Tidal TKKG paths unchanged | Accepted | User decision 10 |
 | TS-23 | Unknown keys in the records file are ignored | Proposed | Forward compatibility |
 | TS-24 | Errors are values end to end: `Result` in pure code, exceptions caught inside `GitHubContents`, `TaskResult` in `Program.fs`, exit 1 on any failure | Proposed | §11 |
 | TS-25 | Apple album marker anchored after the country code; a numeric slug is rejected, so a second numeric segment after an album id is an error. Numeric ids (Apple, Deezer) have no leading zero (`^[1-9][0-9]*$`); Spotify and Amazon ids are not restricted. **Amended (D2):** `/album/{id}` without a country code is also accepted; `/album/{slug}/{id}` without one and `idid…` stay `None` | Proposed; amendment Accepted | §7.1 steps 3a, charset column; found in QA; D2 in `tkkg_restructure_plan.md` |
-| TS-26 | Set-but-blank `LINKFIRE_GITHUB_PATH` or `LINKFIRE_GITHUB_REF` is a configuration error; unset uses the default (§5.1). An integer outside int32 is reported as out of range (§4.2 rule 4). The duplicate-number check uses the raw number of every entry, so a duplicate is reported even when its twin has another error (§4.2 rule 4) | Accepted (QA findings) | Fail loudly on silent fallback and hidden duplicates; TS-05 unchanged |
+| TS-26 | Set-but-blank `LINKFIRE_GITHUB_PATH` or `LINKFIRE_GITHUB_REF` is a configuration error; unset uses the default (§5.1). An integer outside int32 is reported as out of range (§4.2 rule 4). The duplicate-number check uses the raw number of every entry, so a duplicate is reported even when its twin has another error (§4.2 rule 4) | Accepted (QA findings); duplicate effect **amended (v0.3, D1):** detection kept, every entry with the number is dropped with a warning | Fail loudly on silent fallback and hidden duplicates |
+| TS-35 | TKKG loss guards (§4.3): per provider with stored links, `Usable = 0` or more than `max(5, 5 %)` dropped links fails; more than `max(3, 5 %)` dropped records fails. Constants in `LossGuard.defaultLimits` | Accepted (v0.3) | D1a; tuned on the live data, cheap to change |
 
 ---
 
@@ -547,11 +559,11 @@ Each question lists what it blocks and my recommendation. Engineer may start all
 
 | ID | Question | Blocks | Recommendation |
 |----|----------|--------|----------------|
-| OQ-1 | lnkto's spec §2 example shows a Spotify URL on `/artist/…`. Are TKKG records' Spotify, Apple, Amazon and Deezer URLs album-level links? | `ProviderUrlIds` Spotify rule (§7.1) and TS-14 behaviour. Engineer can implement the rules as written; the first real run tests this | Confirm album-level links with the user before the first real run. If an artist link appears, TS-14 fails the run loudly and the data should be corrected in lnkto. Do not relax the rule to accept artist links |
+| OQ-1 | lnkto's spec §2 example shows a Spotify URL on `/artist/…`. Are TKKG records' Spotify, Apple, Amazon and Deezer URLs album-level links? | `ProviderUrlIds` Spotify rule (§7.1) and TS-14 behaviour. Engineer can implement the rules as written; the first real run tests this | Confirm album-level links with the user before the first real run. If an artist link appears, TS-14 fails the run loudly and the data should be corrected in lnkto. Do not relax the rule to accept artist links. **Superseded (v0.3, D1):** an artist or other non-album link is dropped with a warning; the rule is not relaxed. Reopening intended by the user |
 | OQ-2 | Tidal coverage. lnkto has no Tidal field, so TKKG-derived Tidal books get no description. Accept, or add `tidal_url` to lnkto? | Nothing in this design. Affects expectations for Tidal output only | Accept for this version. Adding a Tidal field is a lnkto spec change (§2 and §2.1), owned by the user |
 | OQ-3 | Name filter case sensitivity. TKKG Amazon/Apple now inherit the case-sensitive Spotify/DDF semantics, while Deezer and Tidal are case-insensitive. Acceptable? | Nothing; it changes only matching for `ItemNameFilter` entries whose casing differs | Accept. If the user wants uniform behaviour, that is a separate change touching Deezer and Tidal, which are out of scope here |
 | OQ-4 | Amazon `…/artists/{x}/albums/{id}` gives `{id}`. The rule takes the segment after the `albums` marker even inside an artist path. | Nothing. Accepted by the user's decision | Keep as is. The id is still the album id; the artist path does not change what is extracted. Revisit only if Amazon records contain such links and the user objects |
-| OQ-5 | Decoder strictness. Today one invalid record fails the whole run (TS-05). The linkfire-data consumer spec suggests skipping invalid records instead. Keep fail-the-run, or skip and report? Owner: user | A future change to TS-05 and §4.2. Nothing in v0.2: the live file (142 records) decodes with zero violations | No change in v0.2. Decide before lnkto adds fields or relaxes its own validation |
+| OQ-5 | Decoder strictness. Today one invalid record fails the whole run (TS-05). The linkfire-data consumer spec suggests skipping invalid records instead. Keep fail-the-run, or skip and report? Owner: user | A future change to TS-05 and §4.2. Nothing in v0.2: the live file (142 records) decodes with zero violations | No change in v0.2. Decide before lnkto adds fields or relaxes its own validation. **Resolved (v0.3, D1 = O2):** skip and report, bounded by loss guards (§4.3) |
 
 No other open items. Everything else in this document is decided or proposed.
 
@@ -571,9 +583,9 @@ No other open items. Everything else in this document is decided or proposed.
 ### 15.2 Snapshot reader (`Retrievers/Tkkg/TkkgSnapshot.fs`)
 
 - `TkkgRecord` gains `YoutubeMusicUrl: string option`, placed after `DeezerUrl`.
-- `decode` requires the key `youtube_music_url` (ten keys, §4.2 rule 2). `null` is allowed. A non-null value must be `https` (rule 6, TS-06).
+- `decode` requires the key `youtube_music_url` (ten keys, §4.2 rule 2). `null` is allowed. A non-null value must be a string; `https` (TS-06) is checked per link in `TkkgEpisodes.build` (v0.3).
 - lnkto also writes `youtube_list_id` (ADR-55). The consumer does not read it, does not require it, and ignores it as an unknown key, so it needs no change for that key.
-- Consumer check, stricter than lnkto's codec: a non-null value must match `^https://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+$` with no query or fragment. Any other value is one error naming the record (`'youtube_music_url' must be a music.youtube.com browse URL`). A playlist value in the store fails the run, as TS-14 requires for other providers. `[Proposed]` (TS-27)
+- Consumer check, stricter than lnkto's codec: a non-null value must match `^https://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+$` with no query or fragment. v0.3: checked in `TkkgEpisodes.build`; any other value drops that link with one warning (`TKKG record <n>: YouTube Music link dropped, not a music.youtube.com browse URL`). `[Proposed]` (TS-27)
 - `providerUrl` gains the `ProviderKind.YoutubeMusic` case. Link warnings from `TkkgEpisodes.build` use display name `YouTube Music` (v0.3; `unusableUrlError` removed).
 
 ### 15.3 Provider ID rule (`Ids/ProviderUrlIds.fs`, §7.1)
@@ -615,7 +627,8 @@ let retriever (client: HttpClient) (s: Inputs.Source) : ... =
 | Module | Cases |
 |--------|-------|
 | `Ids.ProviderUrlIds.extractId` (`YoutubeMusic`) | `/browse/MPREb_…` valid; `?si=` and `#frag` stripped; `/playlist?list=OLAK5uy_…` gives `None`; `http://` gives `None`; `music.youtube.com.evil.net` and `www.youtube.com/browse/MPREb_…` give `None`; `/browse/` with no id, or with an extra segment, gives `None`; id with a bad character gives `None` |
-| `Retrievers.Tkkg.TkkgSnapshot.decode` | Ten keys required; missing `youtube_music_url` is an error; `null` accepted; `http://` value rejected; playlist-form value rejected; browse value with `?si=` rejected |
+| `Retrievers.Tkkg.TkkgSnapshot.decode` | Ten keys required; missing `youtube_music_url` drops the record; `null` accepted; other strings kept for the build (v0.3) |
+| `Retrievers.Tkkg.TkkgEpisodes.build` (v0.3) | `http://`, playlist-form and `?si=` values drop the YouTube link with a warning |
 | `Retrievers.TkkgRetriever` (YouTube kind) | Null field skipped; present field mapped with `Id = MPREb_…`, `UrlToOpen` = stored URL, `Description` set |
 | `Retrievers.YoutubeMusic` TKKG arm | `IgnoreIds` and `ItemNameFilter` applied to TKKG books (tests in `TkkgRetrieverTests.fs`); DDF arm unchanged |
 | `Metadata.TkkgWebsiteCanonicalIdSource` | `MPREb_…` maps to the record number; same id on two numbers gives `Error`; unknown id gives `None` |
@@ -626,10 +639,10 @@ No live YouTube request in tests.
 
 | ID | Decision | Status | Note |
 |----|----------|--------|------|
-| TS-27 | Consumer requires the browse form for `youtube_music_url`; a playlist or other value is an error that fails the run (TS-14 rule) | Proposed | §15.2; lnkto ADR-51 |
+| TS-27 | Consumer requires the browse form for `youtube_music_url`; a playlist or other value is an error that fails the run (TS-14 rule) | Proposed; rule kept. **Amended (v0.3):** checked in `TkkgEpisodes.build`; a non-browse value drops that link with a warning | §15.2; lnkto ADR-51 |
 | TS-28 | YouTube provider id is the full `MPREb_…` token, prefix included; query ignored; `/playlist` form is `None` | Proposed | §15.3 |
 | TS-29 | YouTube TKKG arm mirrors Amazon and Apple: retrieve, then shared filter in the arm | Accepted; filter location **superseded (v0.3, D3):** the arm is `TkkgRetriever.retriever client s` and the filter runs in `TkkgRetriever`. Reopening intended | User decision 3 |
-| TS-30 | Canonical matcher includes YouTube ids, with TS-19 conflict rule; no provider dimension | Accepted | User decision 3 |
+| TS-30 | Canonical matcher includes YouTube ids, with TS-19 conflict rule (v0.3: the amended rule, id dropped from all claimants); no provider dimension | Accepted | User decision 3 |
 | TS-31 | Tools never fetch YouTube and never derive browse IDs; lnkto owns the conversion | Accepted | lnkto D2 |
 
 ### 15.8 Open items

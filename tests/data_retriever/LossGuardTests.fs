@@ -51,3 +51,7 @@ let ``every breach is reported`` () =
     | Error messages ->
         messages |> should equal [ "TKKG Amazon Music: 6 of 100 links dropped, more than the limit of 5"; "TKKG records: 4 of 60 dropped, more than the limit of 3" ]
     | Ok () -> failwith "expected the guard to fail"
+
+[<Fact>]
+let ``the default limits are max of 5 or 5 percent for links and max of 3 or 5 percent for records`` () =
+    LossGuard.defaultLimits |> should equal limits

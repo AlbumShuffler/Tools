@@ -10,8 +10,8 @@ type LossLimits = {
     RecordsPercent: int
 }
 
-/// All zero: any dropped record or link fails the run.
-let defaultLimits : LossLimits = { LinksAbsolute = 0; LinksPercent = 0; RecordsAbsolute = 0; RecordsPercent = 0 }
+/// D1a: per provider more than max(5, 5 %) dropped links fails; more than max(3, 5 %) dropped records fails.
+let defaultLimits : LossLimits = { LinksAbsolute = 5; LinksPercent = 5; RecordsAbsolute = 3; RecordsPercent = 5 }
 
 /// The larger of the absolute limit and the percentage of n (integer division).
 let private limit (absolute: int) (percent: int) (n: int) : int = Math.Max(absolute, n * percent / 100)

@@ -1,6 +1,8 @@
 module KassettenWechsler.DataRetriever.Retrievers.Tkkg.TkkgEpisodes
 
 open System
+open System.Text.RegularExpressions
+open FsToolkit.ErrorHandling
 open KassettenWechsler.DataRetriever.Ids.ProviderUrlIds
 
 type ProviderAlbum = { Id: string; Url: string }
@@ -28,11 +30,14 @@ type private Claim = { Owner: int; Kind: ProviderKind; Album: ProviderAlbum }
 let private providerKinds =
     [ ProviderKind.Spotify; ProviderKind.AppleMusic; ProviderKind.AmazonMusic; ProviderKind.Deezer; ProviderKind.YoutubeMusic ]
 
+/// Stricter than lnkto's codec: lnkto stores only the browse form, without a query (TS-27).
+let private youtubeBrowseUrl = Regex(@"\Ahttps://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant)
+
 /// The album id of a stored link, or the reason it cannot be used. The reason never contains the URL.
 let private albumId (kind: ProviderKind) (url: string) : Result<string, string> =
-    match extractId kind url with
-    | Some id -> Ok id
-    | None -> Error "not a valid album link"
+    if not (TkkgSnapshot.isHttpsUrl url) then Error "not an https URL"
+    elif kind = ProviderKind.YoutubeMusic && not (youtubeBrowseUrl.IsMatch url) then Error "not a music.youtube.com browse URL"
+    else extractId kind url |> Result.requireSome "not a valid album link"
 
 let private linkWarning (number: int) (kind: ProviderKind) (reason: string) : string =
     $"TKKG record %i{number}: %s{displayName kind} link dropped, %s{reason}"

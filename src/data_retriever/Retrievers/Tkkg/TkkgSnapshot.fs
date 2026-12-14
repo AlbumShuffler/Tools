@@ -3,7 +3,6 @@ module KassettenWechsler.DataRetriever.Retrievers.Tkkg.TkkgSnapshot
 open System
 open System.Globalization
 open System.Text.Json
-open System.Text.RegularExpressions
 open FsToolkit.ErrorHandling
 open KassettenWechsler.DataRetriever.Ids
 
@@ -61,7 +60,7 @@ let private readText (key: string) (element: JsonElement) : Result<string, strin
             if String.IsNullOrWhiteSpace text then Error [ $"'%s{key}' must not be blank" ]
             else Ok text)
 
-let private isHttpsUrl (text: string) : bool =
+let isHttpsUrl (text: string) : bool =
     match Uri.TryCreate(text, UriKind.Absolute) with
     | true, uri -> uri.Scheme = Uri.UriSchemeHttps
     | _ -> false
@@ -74,16 +73,14 @@ let private readOptionalUrl (key: string) (element: JsonElement) : Result<string
         | JsonValueKind.String when isHttpsUrl (value.GetString()) -> Ok (Some (value.GetString()))
         | _ -> Error [ $"'%s{key}' must be null or an absolute https URL" ])
 
-let private youtubeBrowseUrlPattern = Regex(@"\Ahttps://music\.youtube\.com/browse/MPREb_[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant)
-
-/// Stricter than lnkto's codec: lnkto stores only the browse form, and a playlist value here fails the run (TS-27).
-let private readOptionalYoutubeUrl (element: JsonElement) : Result<string option, string list> =
-    property "youtube_music_url" element
+/// Provider links are only shape-checked here; TkkgEpisodes.build checks each link and drops only that link.
+let private readOptionalLink (key: string) (element: JsonElement) : Result<string option, string list> =
+    property key element
     |> Result.bind (fun value ->
         match value.ValueKind with
         | JsonValueKind.Null -> Ok None
-        | JsonValueKind.String when youtubeBrowseUrlPattern.IsMatch(value.GetString()) -> Ok (Some (value.GetString()))
-        | _ -> Error [ "'youtube_music_url' must be a music.youtube.com browse URL" ])
+        | JsonValueKind.String -> Ok (Some (value.GetString()))
+        | _ -> Error [ $"'%s{key}' must be null or a string" ])
 
 let private parseTimestamp (text: string) : DateTimeOffset option =
     match DateTimeOffset.TryParseExact(text, timestampFormat, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal ||| DateTimeStyles.AdjustToUniversal) with
@@ -123,20 +120,19 @@ let private label (index: int) (element: JsonElement) : string =
     | Some number -> $"record %i{index} (number %i{number})"
     | None -> $"record %i{index}"
 
-let private decodeRecord (index: int) (element: JsonElement) : Result<TkkgRecord, string list> =
-    if element.ValueKind <> JsonValueKind.Object then Error [ $"record %i{index}: is not a JSON object" ]
+let private decodeRecord (element: JsonElement) : Result<TkkgRecord, string list> =
+    if element.ValueKind <> JsonValueKind.Object then Error [ "is not a JSON object" ]
     else
-        let recordLabel = label index element
         validation {
             let! number = readNumber element
             and! title = readText "title" element
             and! description = readText "description" element
             and! linkfire = readOptionalUrl "linkfire_url" element
-            and! spotify = readOptionalUrl "spotify_url" element
-            and! appleMusic = readOptionalUrl "apple_music_url" element
-            and! amazonMusic = readOptionalUrl "amazon_music_url" element
-            and! deezer = readOptionalUrl "deezer_url" element
-            and! youtube = readOptionalYoutubeUrl element
+            and! spotify = readOptionalLink "spotify_url" element
+            and! appleMusic = readOptionalLink "apple_music_url" element
+            and! amazonMusic = readOptionalLink "amazon_music_url" element
+            and! deezer = readOptionalLink "deezer_url" element
+            and! youtube = readOptionalLink "youtube_music_url" element
             and! lastChecked = readLastChecked element
             and! _ = checkLastCheckedHasLinkfire element
             return
@@ -151,11 +147,28 @@ let private decodeRecord (index: int) (element: JsonElement) : Result<TkkgRecord
                   YoutubeMusicUrl = youtube
                   LastChecked = lastChecked }
         }
-        |> Result.mapError (List.map (fun e -> $"%s{recordLabel}: %s{e}"))
+
+
+/// A record that breaks a record-level rule, or shares its number with another entry, is dropped with one warning.
+let private decodeEntry (duplicates: Set<int>) (index: int) (element: JsonElement) : Result<TkkgRecord, string> =
+    let duplicateError =
+        match rawNumber element with
+        | Some number when duplicates.Contains number -> [ $"duplicate number %i{number}" ]
+        | _ -> []
+    let checkedRecord =
+        match decodeRecord element, duplicateError with
+        | Ok record, [] -> Ok record
+        | Ok _, errors -> Error errors
+        | Error errors, duplicate -> Error (duplicate @ errors)
+    let dropped (errors: string list) =
+        let reasons = String.Join("; ", errors)
+        $"TKKG %s{label index element} dropped: %s{reasons}"
+    checkedRecord |> Result.mapError dropped
 
 
 /// <summary>
-/// Validates the text of the lnkto records file. Collects every problem; never throws.
+/// Validates the text of the lnkto records file. Bad records are dropped with a warning each; only invalid JSON or a
+/// top level that is not an array is an error. Never throws.
 /// </summary>
 let decode (json: string) : Result<Decoded, string list> =
     try
@@ -164,18 +177,17 @@ let decode (json: string) : Result<Decoded, string list> =
         if root.ValueKind <> JsonValueKind.Array then Error [ "records file is not a JSON array" ]
         else
             let elements = root.EnumerateArray() |> List.ofSeq
-            let results = elements |> List.mapi decodeRecord
-            let recordErrors = results |> List.collect (function Error errors -> errors | Ok _ -> [])
-            let records = results |> List.choose (function Ok record -> Some record | Error _ -> None)
-            let duplicateErrors =
+            let duplicates =
                 elements
                 |> List.choose rawNumber
                 |> List.countBy id
                 |> List.filter (fun (_, count) -> count > 1)
-                |> List.map (fun (number, _) -> $"duplicate number %i{number}")
-            match recordErrors @ duplicateErrors with
-            | [] -> Ok { Records = records; EntryCount = elements.Length; Dropped = [] }
-            | errors -> Error errors
+                |> List.map fst
+                |> Set.ofList
+            let results = elements |> List.mapi (decodeEntry duplicates)
+            Ok { Records = results |> List.choose Result.toOption
+                 EntryCount = elements.Length
+                 Dropped = results |> List.choose (function Error warning -> Some warning | Ok _ -> None) }
     with :? JsonException as ex -> Error [ $"records file is not valid JSON: %s{ex.Message}" ]
 
 

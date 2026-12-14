@@ -34,10 +34,16 @@ let private okOf result =
     | Ok (decoded: TkkgSnapshot.Decoded) -> decoded.Records
     | Error (errors: string list) -> failwith (String.concat " | " errors)
 
+let private fileErrorsOf result =
+    match result with
+    | Error (errors: string list) -> errors
+    | Ok _ -> failwith "expected the decode to fail"
+
+/// The warnings of a decode that dropped every entry.
 let private errorsOf result =
     match result with
-    | Error errors -> errors
-    | Ok _ -> failwith "expected the decode to fail"
+    | Ok (decoded: TkkgSnapshot.Decoded) when decoded.Records.IsEmpty && not decoded.Dropped.IsEmpty -> decoded.Dropped
+    | other -> failwith $"expected every entry to be dropped, got %A{other}"
 
 [<Fact>]
 let ``a valid file decodes into a record`` () =
@@ -57,11 +63,11 @@ let ``an empty array is valid`` () =
 
 [<Fact>]
 let ``a top level object is rejected`` () =
-    errorsOf (TkkgSnapshot.decode (recordJson defaults)) |> should equal [ "records file is not a JSON array" ]
+    fileErrorsOf (TkkgSnapshot.decode (recordJson defaults)) |> should equal [ "records file is not a JSON array" ]
 
 [<Fact>]
 let ``invalid json is rejected without throwing`` () =
-    let errors = errorsOf (TkkgSnapshot.decode "[{")
+    let errors = fileErrorsOf (TkkgSnapshot.decode "[{")
     errors.Head.StartsWith("records file is not valid JSON") |> should equal true
 
 [<Theory>]
@@ -110,19 +116,21 @@ let ``a number that is not a positive integer is rejected`` (value: string) =
 [<InlineData("99999999999999999999999")>]
 let ``an integer outside the int32 range is reported as out of range`` (value: string) =
     let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "number" value) ]))
-    errors |> should equal [ "record 0: 'number' is out of range for a 32-bit integer" ]
+    errors |> should equal [ "TKKG record 0 dropped: 'number' is out of range for a 32-bit integer" ]
 
 [<Fact>]
-let ``duplicate numbers are rejected`` () =
-    let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson defaults; recordJson defaults ]))
-    errors |> should equal [ "duplicate number 241" ]
+let ``duplicate numbers drop every entry with that number`` () =
+    let other = recordJson (withField "number" "242")
+    let decoded = TkkgSnapshot.decode (arrayJson [ recordJson defaults; other; recordJson defaults ]) |> Result.defaultWith (fun e -> failwith $"%A{e}")
+    decoded.Records |> List.map _.Number |> should equal [ 242 ]
+    decoded.EntryCount |> should equal 3
+    decoded.Dropped |> should equal [ "TKKG record 0 (number 241) dropped: duplicate number 241"; "TKKG record 2 (number 241) dropped: duplicate number 241" ]
 
 [<Fact>]
 let ``a duplicate is reported even when its twin has another invalid field`` () =
     let twin = recordJson (withField "title" "\"\"")
     let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson defaults; twin ]))
-    errors |> should contain "duplicate number 241"
-    errors |> List.exists (fun e -> e.Contains("'title' must not be blank")) |> should equal true
+    errors |> should equal [ "TKKG record 0 (number 241) dropped: duplicate number 241"; "TKKG record 1 (number 241) dropped: duplicate number 241; 'title' must not be blank" ]
 
 [<Fact>]
 let ``a blank title or description is rejected`` () =
@@ -132,9 +140,28 @@ let ``a blank title or description is rejected`` () =
     blankDescription.Length |> should equal 1
 
 [<Fact>]
-let ``a http url is rejected`` () =
-    let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "spotify_url" "\"http://open.spotify.com/album/abc123\"") ]))
-    errors.Length |> should equal 1
+let ``a http linkfire url drops the record`` () =
+    let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "linkfire_url" "\"http://lnk.to/x\"") ]))
+    errors |> should equal [ "TKKG record 0 (number 241) dropped: 'linkfire_url' must be null or an absolute https URL" ]
+
+[<Fact>]
+let ``a provider link is kept as stored; the link check belongs to the episode build`` () =
+    let http = "http://open.spotify.com/album/abc123"
+    let records = TkkgSnapshot.decode (arrayJson [ recordJson (withField "spotify_url" ("\"" + http + "\"")) ]) |> okOf
+    records.Head.SpotifyUrl |> should equal (Some http)
+
+[<Fact>]
+let ``a provider link that is not a string drops the record`` () =
+    let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "deezer_url" "42") ]))
+    errors |> should equal [ "TKKG record 0 (number 241) dropped: 'deezer_url' must be null or a string" ]
+
+[<Fact>]
+let ``a bad record is dropped and the others are kept`` () =
+    let bad = recordJson (withField "title" "null" |> List.map (fun (k, v) -> if k = "number" then (k, "242") else (k, v)))
+    let decoded = TkkgSnapshot.decode (arrayJson [ recordJson defaults; bad ]) |> Result.defaultWith (fun e -> failwith $"%A{e}")
+    decoded.Records |> List.map _.Number |> should equal [ 241 ]
+    decoded.EntryCount |> should equal 2
+    decoded.Dropped |> should equal [ "TKKG record 1 (number 242) dropped: 'title' must be a non-null string" ]
 
 [<Theory>]
 [<InlineData("\"2026-08-01T10:15:30+00:00\"")>]
@@ -168,13 +195,13 @@ let ``unknown keys are ignored`` () =
 [<Fact>]
 let ``every problem of every record is collected in one run`` () =
     let first = recordJson (withField "title" "\"\"")
-    let second = recordJson (withField "spotify_url" "\"http://open.spotify.com/album/abc123\"" |> List.map (fun (k, v) -> if k = "number" then (k, "242") else (k, v)))
+    let second = recordJson (withField "linkfire_url" "\"http://lnk.to/x\"" |> List.map (fun (k, v) -> if k = "number" then (k, "242") else (k, v)))
     errorsOf (TkkgSnapshot.decode (arrayJson [ first; second ])) |> List.length |> should equal 2
 
 [<Fact>]
 let ``a non object element is rejected`` () =
     let errors = errorsOf (TkkgSnapshot.decode "[5]")
-    errors |> should equal [ "record 0: is not a JSON object" ]
+    errors |> should equal [ "TKKG record 0 dropped: is not a JSON object" ]
 
 [<Fact>]
 let ``providerUrl returns the stored url for the matching provider`` () =
@@ -197,11 +224,10 @@ let ``youtube_music_url null and the browse form are accepted`` () =
     record.YoutubeMusicUrl |> should equal (Some "https://music.youtube.com/browse/MPREb_la82gzBUhXv")
 
 [<Fact>]
-let ``youtube_music_url playlist, http, query and non-album forms are rejected`` () =
-    for value in [ "https://music.youtube.com/playlist?list=OLAK5uy_abc"; "http://music.youtube.com/browse/MPREb_abc"; "https://music.youtube.com/browse/MPREb_abc?si=1"; "https://music.youtube.com/browse/PLabc" ] do
-        let errors = errorsOf (TkkgSnapshot.decode (arrayJson [ recordJson (withField "youtube_music_url" ("\"" + value + "\"")) ]))
-        errors.Length |> should equal 1
-        errors.Head.Contains "'youtube_music_url' must be a music.youtube.com browse URL" |> should equal true
+let ``youtube_music_url in another form is kept for the episode build to drop`` () =
+    let value = "https://music.youtube.com/playlist?list=OLAK5uy_abc"
+    let record = TkkgSnapshot.decode (arrayJson [ recordJson (withField "youtube_music_url" ("\"" + value + "\"")) ]) |> okOf |> List.head
+    record.YoutubeMusicUrl |> should equal (Some value)
 
 [<Fact>]
 let ``providerUrl returns the stored youtube url`` () =
