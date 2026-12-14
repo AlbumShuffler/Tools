@@ -160,15 +160,20 @@ let private load (lookup: string -> string option) (respond: unit -> HttpRespons
     let result = TkkgRetriever.loadWith lookup client |> fun t -> t.GetAwaiter().GetResult()
     handler.Calls, result
 
-let private validRecordJson =
-    """[{"number": 1, "title": "TKKG Folge 1", "description": "Beschreibung", "linkfire_url": null, "spotify_url": null, "apple_music_url": null, "amazon_music_url": "https://music.amazon.de/albums/B0AAA", "deezer_url": null, "youtube_music_url": null, "last_checked": null}]"""
+let private recordJson (number: int) : string =
+    $"""{{"number": %i{number}, "title": "TKKG Folge %i{number}", "description": "Beschreibung", "linkfire_url": null, "spotify_url": null, "apple_music_url": "https://music.apple.com/album/%i{1000 + number}", "amazon_music_url": "https://music.amazon.de/albums/B0%i{number}", "deezer_url": null, "youtube_music_url": "https://music.youtube.com/browse/MPREb_%i{number}", "last_checked": null}}"""
+
+let private fileOf (entries: string list) : string = "[" + String.Join(", ", entries) + "]"
+
+/// The guard's minimum size, each record with an Amazon, Apple and YouTube link.
+let private validRecords : string list = [ for number in 1 .. LossGuard.defaultLimits.MinEntries -> recordJson number ]
 
 [<Fact>]
 let ``loadWith reads, fetches and decodes the records file`` () =
-    let calls, result = load (lookupOf settings) (contentsReply validRecordJson)
+    let calls, result = load (lookupOf settings) (contentsReply (fileOf validRecords))
     calls |> should equal 1
     let loaded = okOf result
-    loaded.Episodes |> List.map _.Number |> should equal [ 1 ]
+    loaded.Episodes |> List.map _.Number |> should equal [ 1 .. 100 ]
     loaded.Warnings |> List.isEmpty |> should equal true
 
 [<Fact>]
@@ -198,25 +203,48 @@ let ``loadWith turns a throwing lookup into an error instead of a faulted task``
 
 [<Fact>]
 let ``loadWith keeps the warnings of records dropped within the limit`` () =
-    let loaded = load (lookupOf settings) (contentsReply "[5, 6]") |> snd |> okOf
-    loaded.Episodes |> List.isEmpty |> should equal true
-    loaded.Warnings |> should equal [ "TKKG record 0 dropped: is not a JSON object"; "TKKG record 1 dropped: is not a JSON object" ]
+    let loaded = load (lookupOf settings) (contentsReply (fileOf (validRecords @ [ "5"; "6" ]))) |> snd |> okOf
+    loaded.Episodes.Length |> should equal 100
+    loaded.Warnings |> should equal [ "TKKG record 100 dropped: is not a JSON object"; "TKKG record 101 dropped: is not a JSON object" ]
 
 [<Fact>]
 let ``loadWith fails when too many records are dropped and lists them, joined, without the token`` () =
-    let error = load (lookupOf settings) (contentsReply "[5, 6, 7, 8]") |> snd |> errorOf
+    let error = load (lookupOf settings) (contentsReply (fileOf (validRecords @ List.replicate 6 "5"))) |> snd |> errorOf
     let lines = error.Split(Environment.NewLine)
-    lines.Length |> should equal 5
-    lines[0] |> should equal "TKKG records: 4 of 4 dropped, more than the limit of 3"
+    lines.Length |> should equal 7
+    lines[0] |> should equal "TKKG records: 6 of 106 dropped, more than the limit of 5"
     error.Contains("ghp_secret_token") |> should equal false
 
 [<Fact>]
 let ``loadWith fails when no stored link of a provider is usable and lists the dropped link`` () =
-    let json = validRecordJson.Replace("https://music.amazon.de/albums/B0AAA", "https://music.amazon.de/artists/B0AAA")
+    let json = (fileOf validRecords).Replace("https://music.amazon.de/albums/", "https://music.amazon.de/artists/")
     let error = load (lookupOf settings) (contentsReply json) |> snd |> errorOf
-    error.Contains("Amazon Music: none of the 1 stored links is usable") |> should equal true
+    error.Contains("Amazon Music: none of the 100 stored links is usable") |> should equal true
     error.Contains("TKKG record 1: Amazon Music link dropped") |> should equal true
     error.Contains("music.amazon.de") |> should equal false
+
+[<Fact>]
+let ``loadWith fails on an empty records file`` () =
+    let error = load (lookupOf settings) (contentsReply "[]") |> snd |> errorOf
+    error.Contains("TKKG records: the file has 0 entries, fewer than the minimum of 100") |> should equal true
+
+[<Fact>]
+let ``loadWith fails on a truncated records file`` () =
+    let error = load (lookupOf settings) (contentsReply (fileOf validRecords.Tail)) |> snd |> errorOf
+    error |> should equal "TKKG records: the file has 99 entries, fewer than the minimum of 100"
+
+[<Fact>]
+let ``loadWith fails when a provider served from the snapshot has no stored links`` () =
+    let json = Text.RegularExpressions.Regex.Replace(fileOf validRecords, "\"https://music\\.youtube\\.com/[^\"]+\"", "null")
+    let error = load (lookupOf settings) (contentsReply json) |> snd |> errorOf
+    error |> should equal "TKKG YouTube Music: no stored links, the provider is served from the snapshot"
+
+[<Fact>]
+let ``every provider served from the snapshot is required by the default loss limits`` () =
+    [ Constants.AmazonProviderName; Constants.AppleProviderName; Constants.YoutubeProviderName ]
+    |> List.map (TkkgRetriever.providerKindOf >> okOf)
+    |> List.sort
+    |> should equal (List.sort LossGuard.defaultLimits.RequiredProviders)
 
 [<Fact>]
 let ``memoByClient runs once for concurrent callers of one client and again for another client`` () =
