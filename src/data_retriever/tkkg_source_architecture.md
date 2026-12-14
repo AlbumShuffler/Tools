@@ -1,7 +1,8 @@
 # TKKG Source: Snapshot-Based Retrieval — Architecture
 
-**Version:** 0.2
+**Version:** 0.3
 **Status:** Contract for implementation. Decisions marked `[Accepted]` are the user's; `[Proposed]` are mine and bind the engineer unless the user objects; `[Open]` items are in §14.
+**Changes in 0.3:** `tkkg_restructure_plan.md` v1.0 moves all TKKG knowledge out of `Program.fs` into `TkkgRetriever` and `Retrievers/Tkkg/*`. `Program.fs` is origin/main plus the rename, an `initialize` call in `configureRetrievers`, and `createCanonicalIdSource client` (§9.3). No content gate: every run loads the snapshot (TS-15 amended). Load memoised in `TkkgRetriever` (TS-16). Source filters inside `TkkgRetriever` (TS-07, TS-29 superseded, D3). Env read in `SnapshotConfig` (§5.1). The `tkkg` parameters are gone (§8.3, §9.2, §9.3, §15.4).
 **Changes in 0.2:** token variable renamed to `LINKFIRE_DATA_RETRIEVAL` (TS-32, supersedes the token name in TS-02); 401/404 messages aligned with the consumer spec (§4.1); deployment wiring in the Albums workflow and the executable name (§16, TS-33, TS-34); OQ-5 added.
 **Depends on:** lnkto `src/new_spec.md` v0.1 (§2 record schema, §2.1 providers, §2.2 stored-file validation, §3.1 invariants), lnkto `src/implementation_architecture.md` v0.1 (ADR-25, ADR-32).
 **Scope:** `tools/src/data_retriever` only. Spotify, Deezer and Tidal API paths are not changed beyond the shared filter helper (§6).
@@ -31,28 +32,28 @@ main: parse CLI -> read+parse input -> read+parse metadata -> validate input
 
 ```
 main: parse CLI -> read+parse input -> read+parse metadata -> validate input
-  -> [S0 LOAD]   if input needs TKKG: env config -> GitHub Contents read -> strict decode  (I/O, once)
-  -> configureRetrievers(tkkg snapshot)
+  -> configureRetrievers:
+       [S0 LOAD]   TkkgRetriever.initialize: env config -> GitHub Contents read -> strict decode  (I/O, once, memoised)
   -> operate:
-       [S1 RETRIEVE]  Amazon/Apple TKKG: pure map records -> Audiobook (unresolved records skipped)
-       [S2 FILTER]    Amazon/Apple TKKG: AudiobookFilter.applySourceFilters (NEW)
+       [S1 RETRIEVE]  Amazon/Apple/YouTube TKKG: TkkgRetriever.retriever reads the memo; pure map records -> Audiobook
+       [S2 FILTER]    Amazon/Apple/YouTube TKKG: AudiobookFilter.applySourceFilters inside TkkgRetriever.retrieveFrom (D3)
                       Spotify/DDF: AudiobookFilter.applySourceFilters (moved, behaviour same)
                       Deezer/Tidal: unchanged inline filters
-  -> [S3 ENRICH] canonical sources: tkkg_website = buildMatcher(snapshot) (real)
+  -> [S3 ENRICH] canonical sources: tkkg_website = buildMatcher(TkkgRetriever.getSnapshot client) (real)
   -> [S4 MERGE]  existing mergers (descriptions from TKKG output flow to other providers)
   -> [S5 WRITE]  unchanged
 ```
 
 | Stage | Change | Where |
 |-------|--------|-------|
-| S0 Load | NEW | `Program.fs` calls `Retrievers/Tkkg/*` modules; only I/O in the TKKG path |
-| S1 Retrieve | REWRITE (scraping replaced by pure mapping) | `Retrievers/TkkgRetriever.fs`; dispatch in `Amazon.fs`, `Apple.fs` |
-| S2 Filter | Shared helper; new call for TKKG | `Retrievers/AudiobookFilter.fs` (NEW); `Spotify.fs`, `DreiMetaDaten.fs`, `Amazon.fs`, `Apple.fs` |
-| S3 Enrich | Stub replaced | `Metadata/TkkgWebsiteCanonicalIdSource.fs`; wiring in `Program.fs` `configureCanonicalIdSources` |
+| S0 Load | NEW | `TkkgRetriever.initialize`, composing `Retrievers/Tkkg/*`; called once from `Program.configureRetrievers` |
+| S1 Retrieve | REWRITE (scraping replaced by pure mapping) | `Retrievers/TkkgRetriever.fs`; dispatch in `Amazon.fs`, `Apple.fs`, `YoutubeMusic.fs` (`TkkgRetriever.retriever client s`) |
+| S2 Filter | Shared helper; new call for TKKG | `Retrievers/AudiobookFilter.fs` (NEW); `Spotify.fs`, `DreiMetaDaten.fs`, `TkkgRetriever.fs` |
+| S3 Enrich | Stub replaced | `Metadata/TkkgWebsiteCanonicalIdSource.fs`, `createCanonicalIdSource client`; wiring in `Program.fs` `configureCanonicalIdSources` |
 | S4 Merge | unchanged | `Merger/*` |
 | S5 Write | unchanged | `Program.fs` `writeToOutputFiles` |
 
-Ordering rule `[Proposed]`: S2 runs inside the Amazon/Apple retriever, before S3 and S4. Filters never run inside `TkkgRetriever`.
+Ordering rule `[Accepted]` (D3, v0.3): S2 runs inside `TkkgRetriever.retrieveFrom`, as `DreiMetaDaten.retriever` filters DDF, before S3 and S4. The provider arms do not filter.
 
 ---
 
@@ -74,15 +75,15 @@ Purity: **P** = pure, **I/O** = performs network or environment access.
 | 8 | `Retrievers/Tkkg/SnapshotConfig.fs` | `Retrievers.Tkkg.SnapshotConfig` | Env-var config parse and `SecretToken` (§5) | P | NEW |
 | 9 | `Retrievers/Tkkg/GitHubContents.fs` | `Retrievers.Tkkg.GitHubContents` | Contents API GET, base64 decode (§4.1) | I/O (thin) | NEW |
 | 10 | `Retrievers/Tkkg/TkkgSnapshot.fs` | `Retrievers.Tkkg.TkkgSnapshot` | `TkkgRecord`, strict `decode` (§4.2), `providerUrl` accessor | P | NEW |
-| 11 | `Retrievers/TkkgRetriever.fs` | `Retrievers.TkkgRetriever` | Pure record → Audiobook mapping for Amazon/Apple; `createPredefinedTkkgArtist` kept | P | REWRITTEN (scraper removed) |
-| 12 | `Retrievers/Amazon.fs` | | New `tkkg` parameter; TKKG branch = retrieve + filter | P/I/O (existing) | changed |
-| 13 | `Retrievers/Apple.fs` | | Same as Amazon | P/I/O (existing) | changed |
+| 11 | `Retrievers/TkkgRetriever.fs` | `Retrievers.TkkgRetriever` | Owns the TKKG source: memoised load (`getSnapshot`, `initialize`), pure record → Audiobook mapping with filters (`retrieveFrom`), `retriever client s`; `createPredefinedTkkgArtist` kept | I/O edge + P core | REWRITTEN (scraper removed) |
+| 12 | `Retrievers/Amazon.fs` | | origin/main arm `TkkgRetriever.retriever client s`; no `tkkg` parameter (v0.3) | P/I/O (existing) | rename only |
+| 13 | `Retrievers/Apple.fs` | | Same as Amazon | P/I/O (existing) | rename only |
 | 14 | `Retrievers/YoutubeMusic.fs`, `Spotify.fs`, `SpotifyEx.fs`, `Deezer.fs`, `Tidal.fs` | | Spotify: drop local `filterItems`, use shared helper. Others unchanged | | Spotify changed |
 | 15 | `Metadata/CanonicalIdSource.fs` | | Unchanged | P | unchanged |
 | 16 | `Metadata/DmdCanonicalIdSource.fs` | | Unchanged | | unchanged |
 | 17 | `Metadata/TkkgWebsiteCanonicalIdSource.fs` | `Metadata.TkkgWebsiteCanonicalIdSource` | Real matcher (§8). Identifier `"tkkg_website"` unchanged | P | REWRITTEN (stub removed) |
 | 18 | `Extractors/DdfCoverImages.fs`, `Merger/MetadataMerger.fs`, `Merger/Metadata.fs`, `Cli.fs` | | Unchanged | | unchanged |
-| 19 | `Program.fs` | | Composition root (§9) | edge | changed |
+| 19 | `Program.fs` | | Composition root (§9.3): origin/main plus `initialize` and `createCanonicalIdSource client` | edge | changed |
 
 **Removed:** `Retrievers/Linkfire.fs` (§10).
 
@@ -188,11 +189,11 @@ The consumer does not check the host of provider fields here. Host and ID checks
 
 ---
 
-## 5. Configuration and startup gate
+## 5. Configuration and startup load
 
 ### 5.1 Environment variables `[Accepted]` names, `[Proposed]` path/ref
 
-Read only in `Program.fs` with `Environment.GetEnvironmentVariable`. Parsed by the pure `Retrievers.Tkkg.SnapshotConfig.load`:
+Read only in `Retrievers/Tkkg/SnapshotConfig.fs` (`environmentLookup`, `Environment.GetEnvironmentVariable`), reached only through `TkkgRetriever.getSnapshot` (v0.3; was `Program.fs`). Parsed by the pure `Retrievers.Tkkg.SnapshotConfig.load`:
 
 ```fsharp
 val load : lookup: (string -> string option) -> Result<GitHubSource, string list>
@@ -201,8 +202,8 @@ type GitHubSource = { Token: SecretToken; Repo: string; Path: string; Ref: strin
 
 | Variable | Required | Default | Validation |
 |----------|----------|---------|------------|
-| `LINKFIRE_DATA_RETRIEVAL` | yes, when the gate is on | none | non-blank. Fine-grained PAT named `LINKFIRE_DATA_RETRIEVAL`, read-only "Contents" on the linkfire-data repo only. The variable has the same name as the PAT and the Albums secret (TS-32). `LINKFIRE_GITHUB_TOKEN` is no longer read |
-| `LINKFIRE_GITHUB_REPO` | yes, when the gate is on | none (no hardcoded repo) | `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` (`owner/name`), and neither owner nor name is `.` or `..` (a dot-segment is normalised by .NET to another path). Production value `AlbumShuffler/linkfire-data`, supplied by the Albums repo variable (§16) |
+| `LINKFIRE_DATA_RETRIEVAL` | yes, on every run (v0.3) | none | non-blank. Fine-grained PAT named `LINKFIRE_DATA_RETRIEVAL`, read-only "Contents" on the linkfire-data repo only. The variable has the same name as the PAT and the Albums secret (TS-32). `LINKFIRE_GITHUB_TOKEN` is no longer read |
+| `LINKFIRE_GITHUB_REPO` | yes, on every run (v0.3) | none (no hardcoded repo) | `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$` (`owner/name`), and neither owner nor name is `.` or `..` (a dot-segment is normalised by .NET to another path). Production value `AlbumShuffler/linkfire-data`, supplied by the Albums repo variable (§16) |
 | `LINKFIRE_GITHUB_PATH` | no | `data/records.json` (same as lnkto `GITHUB_PATH`) | no leading `/`, no `..` segment, chars `[A-Za-z0-9._/-]` |
 | `LINKFIRE_GITHUB_REF` | no | `main` (same as lnkto `GITHUB_REF`) | non-blank, chars `[A-Za-z0-9._/-]`, no `..` |
 
@@ -212,26 +213,17 @@ For `LINKFIRE_GITHUB_PATH` and `LINKFIRE_GITHUB_REF`, unset means the default. S
 
 Collected errors are returned as one `string list`. Messages name variables, never values.
 
-### 5.2 Gate and failure behaviour `[Proposed]`
+### 5.2 Startup load and failure behaviour `[Accepted]` (v0.3, D6)
 
-Gate (pure, in `Program.fs` or `SnapshotConfig`):
+`Program.configureRetrievers` calls `do! Retrievers.TkkgRetriever.initialize client` before it returns the retriever map, right after CLI parsing. `initialize` loads the snapshot into the memo and validates it, so a bad config or snapshot fails the run **before any network call to Spotify, Deezer or Tidal**.
 
-```fsharp
-let needsTkkgSnapshot (config: Inputs.Config) =
-    config.Content |> List.exists (fun c ->
-        c.ShortName = Constants.TkkgShortname ||
-        c.Sources |> List.exists (fun s -> s.ContentId = Constants.TkkgSpotifyId))
-```
+There is no content gate (`needsTkkgSnapshot` deleted in v0.3). Every run needs the TKKG settings and makes the GitHub read, even when the input has no TKKG content. The user accepted this cost and may revisit it (plan R1).
 
-Why this gate: the `tkkg_website` matcher is needed for any run that outputs TKKG items, including Spotify/Deezer/Tidal items for TKKG content (`TkkgSpotifyId` via the APIs). Those items are merged by the same canonical matcher, so Amazon/Apple is not the only consumer.
+Justification for failing early:
+- A silent skip would drop TKKG audiobooks from Amazon/Apple/YouTube output, or ship TKKG output without descriptions. Both are silent data loss.
+- The existing pipeline already turns any retriever `Error` into a whole-run failure (`operate` uses `List.sequenceTaskResultA`). Failing at startup costs nothing and spares the Spotify rate limit.
 
-Decision: **fail the whole run at startup, before any network call to Spotify, Deezer or Tidal, when the gate is on and config or snapshot is invalid.** When the gate is off, no env var is read and nothing is fetched.
-
-Justification:
-- A silent skip would drop TKKG audiobooks from Amazon/Apple output, or ship TKKG output without descriptions. Both are silent data loss.
-- The existing pipeline already turns any retriever `Error` into a whole-run failure (`operate` uses `List.sequenceTaskResultA`). A "TKKG-only" failure would therefore be a whole-run failure, just later and after Spotify API calls have consumed rate limit. Failing early costs nothing.
-
-Error text: `"TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO because the input contains TKKG content; missing: LINKFIRE_DATA_RETRIEVAL"`.
+Error text: `"TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO; missing: LINKFIRE_DATA_RETRIEVAL"`.
 
 Exit code: 1, through the existing `TaskResult.defaultWith` in `main`.
 
@@ -329,9 +321,9 @@ val entries : TkkgSnapshot.TkkgRecord -> Result<(string * int) list, string>
 /// Pure. Builds a lookup. Error on an unextractable URL or on one provider id that maps to two numbers.
 val buildMatcher : TkkgSnapshot.TkkgRecord list -> Result<Metadata.CanonicalIdMatcher, string>
 
-/// Same shape as DmdCanonicalIdSource.createCanonicalIdSource but takes the already-loaded snapshot.
-val createCanonicalIdSource : snapshot: Result<TkkgSnapshot.TkkgRecord list, string> -> Task<Result<Metadata.CanonicalIdMatcher, string>>
-// = Task.FromResult (snapshot |> Result.bind buildMatcher)
+/// Same shape as DmdCanonicalIdSource.createCanonicalIdSource: reads TkkgRetriever's memo for the client (v0.3).
+val createCanonicalIdSource : client: HttpClient -> Task<Result<Metadata.CanonicalIdMatcher, string>>
+// = taskResult { let! loaded = TkkgRetriever.getSnapshot client; return! buildMatcher loaded.Records }
 ```
 
 ### 8.2 Mapping rules
@@ -348,23 +340,19 @@ Accepted risk `[Proposed]`: the matcher is keyed by id string only, with no prov
 
 ### 8.3 Wiring
 
-`Program.fs` `configureCanonicalIdSources`:
+`Program.fs` `configureCanonicalIdSources` (v0.3: the `tkkg` parameter is dropped; same shape as origin/main):
 
 ```fsharp
-let configureCanonicalIdSources (client: HttpClient) (tkkg: Result<TkkgSnapshot.TkkgRecord list, string>)
-    : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
-    [| Metadata.DmdCanonicalIdSource.identifier, Metadata.DmdCanonicalIdSource.createCanonicalIdSource client
-       Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource tkkg |]
-    |> Map.ofArray
+Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource client
 ```
 
-`validateAndInitCanonicalIdSources` already runs only the generators for artists that are in the output, so when the gate is off an `Error` in `tkkg` is never awaited. If it were awaited, the run would fail loudly, which is the desired behaviour.
+The snapshot comes from `TkkgRetriever`'s memo, filled by `initialize`. `createCanonicalIdSource` never loads a second time and never prints.
 
 ---
 
 ## 9. Retrievers and `Program.fs` wiring
 
-### 9.1 `Retrievers/TkkgRetriever.fs` (rewritten, pure)
+### 9.1 `Retrievers/TkkgRetriever.fs` (v0.3: owns the TKKG source)
 
 ```fsharp
 module KassettenWechsler.DataRetriever.Retrievers.TkkgRetriever
@@ -375,9 +363,20 @@ val createPredefinedTkkgArtist : contentId: string -> Intermediate.Artist
 /// One record for one provider. None when the provider field is null (unresolved, silently skipped, ADR TS-04).
 val toAudiobook : ProviderUrlIds.ProviderKind -> TkkgSnapshot.TkkgRecord -> Result<Outputs.Audiobook option, string>
 
-/// Pure. Maps all records for Amazon or Apple. No filters here.
-val retrieve : ProviderUrlIds.ProviderKind -> snapshot: Result<TkkgSnapshot.TkkgRecord list, string> -> Inputs.Source
-             -> Result<Intermediate.Artist * Outputs.Audiobook list, string>
+/// Pure. Maps all records for one provider and applies the source filters (D3).
+val retrieveFrom : ProviderUrlIds.ProviderKind -> TkkgSnapshot.TkkgRecord list -> Inputs.Source
+                 -> Result<Intermediate.Artist * Outputs.Audiobook list, string>
+
+/// Amazon, Apple and YouTube only (case-insensitive). Other providers reach TKKG through their APIs (TS-22).
+val providerKindOf : string -> Result<ProviderUrlIds.ProviderKind, string>
+
+/// settings -> GitHub read -> decode. Never throws, never faults; string-list errors joined with Environment.NewLine.
+val loadWith : (string -> string option) -> HttpClient -> Task<Result<Loaded, string>>
+/// ConcurrentDictionary<HttpClient, Lazy<Task<'a>>> (ExecutionAndPublication): one call per client.
+val memoByClient : (HttpClient -> Task<'a>) -> (HttpClient -> Task<'a>)
+val getSnapshot : HttpClient -> Task<Result<Loaded, string>>          // memoByClient (loadWith SnapshotConfig.environmentLookup)
+val initialize : HttpClient -> Task<Result<unit, string>>              // called once, by Program.configureRetrievers
+val retriever : HttpClient -> Inputs.Source -> Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>>
 ```
 
 Mapping for a present record (`Some url`):
@@ -391,45 +390,38 @@ Errors from `toAudiobook` are collected and joined with `Environment.NewLine` (s
 
 Removed from this file: everything listed in §10.
 
-### 9.2 `Retrievers/Amazon.fs` and `Apple.fs`
+### 9.2 `Retrievers/Amazon.fs`, `Apple.fs` and `YoutubeMusic.fs`
 
-- New parameter: `(tkkg: Result<TkkgSnapshot.TkkgRecord list, string>)` after `client`.
-- TKKG arm (`Constants.TkkgSpotifyId`):
+v0.3: the `tkkg` parameter is gone. The TKKG arm is the origin/main arm:
 
 ```fsharp
-| Constants.TkkgSpotifyId ->
-    TkkgRetriever.retrieve ProviderUrlIds.ProviderKind.AmazonMusic tkkg s   // Apple: ...AppleMusic
-    |> Result.map (fun (artist, books) -> artist, AudiobookFilter.applySourceFilters s books)
-    |> Task.FromResult
+| Constants.TkkgSpotifyId -> TkkgRetriever.retriever client s
 ```
 
-- DDF arms and the provider-check `failwith` are unchanged.
+- DDF arms and the provider-check `failwith` are unchanged. The arms do not filter TKKG books (D3).
 
 ### 9.3 `Program.fs`
 
-Order of `main` after the change:
-
-1. Unchanged: parse CLI, read and parse input, read and parse metadata, validate input.
-2. **Moved:** `configureRetrievers` moves from line 293 to after step 1 so it can take the snapshot.
-3. **New S0:**
+v0.3: `Program.fs` is origin/main plus the rename and exactly these changes:
 
 ```fsharp
-let tkkgSnapshot : Result<TkkgSnapshot.TkkgRecord list, string> =
-    if needsTkkgSnapshot source then
-        // SnapshotConfig.load (Environment.GetEnvironmentVariable) -> GitHubContents.fetchRecordsFile httpClient -> TkkgSnapshot.decode
-        // Errors mapped to string (joined) for the Result above
-        ...
-    else Error "TKKG snapshot not loaded: input has no TKKG content"
+let configureRetrievers (client: HttpClient) (spotify: ...) (tidal: ...)
+    : Task<Result<Map<string, Retrievers.Retrievers.Retriever>, string>> =
+    taskResult {
+        do! Retrievers.TkkgRetriever.initialize client
+        return (* origin/main retriever array, unchanged *) |> Map.ofArray
+    }
+
+// main, where origin/main binds retrievers (right after CLI parsing):
+let! retrievers = configureRetrievers httpClient config.SpotifyConfig config.TidalConfig |> TaskResult.mapError List.singleton
+
+// configureCanonicalIdSources:
+Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource client
 ```
 
-   Wrapping: the surrounding `taskResult` uses `TaskResult.mapError List.singleton` as the other steps do. `decode` returns `string list`; join with `Environment.NewLine` before wrapping, or map to a single list element.
+`Program.fs` holds no snapshot, reads no environment variable and has no TKKG-specific code beyond the `initialize` call. Env reads happen only in `SnapshotConfig.environmentLookup`; network I/O for the snapshot only in `Retrievers/Tkkg/GitHubContents.fs`.
 
-4. `configureRetrievers httpClient config.SpotifyConfig config.TidalConfig tkkgSnapshot` (signature gains the `tkkgSnapshot` parameter; Amazon and Apple receive it).
-5. Unchanged: `operate`, then canonical sources using `configureCanonicalIdSources httpClient tkkgSnapshot`, then mergers, then write.
-
-Env reads and network I/O occur only in `Program.fs` and `Retrievers/Tkkg/GitHubContents.fs`, consistent with lnkto's rule.
-
-Rule `[Proposed]`: the TKKG snapshot is loaded at most once per run. It is a value in `main`, not a per-retriever call. Amazon and Apple share it, so the GitHub read runs once.
+Rule `[Accepted]` (D4): the TKKG snapshot is loaded at most once per run, into `TkkgRetriever`'s memo. The retrievers and the canonical source read the memo, so the GitHub read runs once. If a retriever runs without `initialize`, `getSnapshot` loads on first use.
 
 ---
 
@@ -448,7 +440,7 @@ Each item below was checked with grep across `tools` (`--include=*.fs --include=
 | Local `filterItems` in `Spotify.fs:76` and `DreiMetaDaten.fs:168` | replaced by shared helper | Used only in those two files (§6) |
 
 Not removed (verified used or intentionally kept):
-- `Constants.TkkgSpotifyId`, `Constants.TkkgShortname`: used by the gate and retrievers.
+- `Constants.TkkgSpotifyId`, `Constants.TkkgShortname`: used by the retrievers (the gate is gone in v0.3).
 - `Tests.fs` in `tests/data_retriever` uses `Program.validateAndInitCanonicalIdSources` and `Metadata` identifiers only. It does not reference `TkkgRetriever`, `Linkfire`, or `filterItems`, so it is unaffected.
 - `Deezer.fs` and `Tidal.fs` inline filters: unchanged (§6).
 - `tests/linkfire_service/` folder: it is in the tools repo but empty (`ls` shows no contents). Not part of this work. Flag to the user.
@@ -462,10 +454,11 @@ Not removed (verified used or intentionally kept):
 | `SnapshotConfig.load` (P) | `Result<GitHubSource, string list>` | Missing or malformed variables, all collected |
 | `GitHubContents.fetchRecordsFile` (I/O) | `Task<Result<string, string>>` | Every exception caught inside. Messages carry status or exception type only |
 | `TkkgSnapshot.decode` (P) | `Result<TkkgRecord list, string list>` | All violations collected |
-| `TkkgRetriever.retrieve` (P) | `Result<_, string>` | Joined with `Environment.NewLine`, as today |
+| `TkkgRetriever.retrieveFrom` (P) | `Result<_, string>` | Joined with `Environment.NewLine`, as today |
+| `TkkgRetriever.loadWith` / `getSnapshot` / `initialize` | `Task<Result<_, string>>` | Every exception caught; never a faulted task |
 | `ProviderUrlIds.extractId` (P) | `option` | Failure is `None`; the caller turns it into an `Error` with record context |
 | `TkkgWebsiteCanonicalIdSource.buildMatcher` (P) | `Result<_, string>` | |
-| `Program.fs` | `TaskResult` with `TaskResult.mapError List.singleton`; `TaskResult.defaultWith` prints and returns 1 | As today |
+| `Program.fs` | `TaskResult` with `TaskResult.mapError List.singleton`; `TaskResult.defaultWith` prints and returns 1 | As origin/main; `configureRetrievers` is now a `TaskResult` |
 
 Rules:
 - No exception crosses the boundary. The `failwith` calls in the removed TKKG scraper go away with it. The `failwith` in `DmdCanonicalIdSource.toCanonicalId` is out of scope and stays as is.
@@ -514,7 +507,7 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | TS-04 | Unresolved records (null provider field) are silently skipped. They are absent from that provider's output | Accepted | User decision 4 |
 | TS-05 | The snapshot is validated with lnkto §2.2 rules (restated in §4.2) plus RecordCodec invariants. Any violation fails the run | Accepted | User decision 3 |
 | TS-06 | Consumer requires `https` for URL fields (stricter than lnkto `RecordCodec`, which allows `http`) | Proposed | Follows §2.2 text |
-| TS-07 | `IgnoreIds` and `ItemNameFilter` are applied at the Amazon/Apple level after retrieval, not inside `TkkgRetriever` | Accepted | User decision 5 |
+| TS-07 | `IgnoreIds` and `ItemNameFilter` are applied at the Amazon/Apple level after retrieval, not inside `TkkgRetriever` | **Superseded (v0.3, D3):** filters run in `TkkgRetriever.retrieveFrom`, like `DreiMetaDaten`. Reopening intended by the user | User decision 5 |
 | TS-08 | One shared `filterItems` helper (`Retrievers/AudiobookFilter.fs`), with the Spotify/DDF semantics verbatim. Used by Spotify, DreiMetaDaten, Amazon, Apple | Accepted | User decision 5 |
 | TS-09 | Deezer and Tidal keep inline filters (case-insensitive). Not migrated | Proposed | Their semantics differ, and the user limited the change to four call paths |
 | TS-10 | Spotify, Deezer and Tidal API paths are unchanged, except that Spotify calls the shared helper | Accepted | User decision 6 |
@@ -522,8 +515,8 @@ Needed: add `<Compile Include="…" />` entries for new test files. Use inline J
 | TS-12 | Provider ID extraction: host exact-match, https only, album path marker, segment after the marker with nothing after it, query and fragment ignored, charset check (table §7.1) | Proposed | User asked for the rules to be decided and listed |
 | TS-13 | Apple legacy `geo.itunes.apple.com/…/id{n}` handling is preserved; the `id` prefix is required and stripped. A legacy id without the prefix is an error (TS-14) | Accepted (preservation) / Proposed (require rule) | User decision 8 requires preservation |
 | TS-14 | A non-null provider URL that yields no id is an error, not a skip. Null fields are the only silent skip | Proposed | Fail loudly; avoids silently dropping data |
-| TS-15 | Startup gate: the snapshot loads when the input has any TKKG content (`ShortName = tkkg` or `ContentId = TkkgSpotifyId`). When the gate is on and config or snapshot is invalid, the whole run fails before any network call. When off, nothing is read | Proposed | §5.2 justification |
-| TS-16 | The snapshot is loaded once per run in `Program.fs` and shared by Amazon, Apple and the canonical source | Proposed | One GitHub read per run |
+| TS-15 | Startup gate: the snapshot loads when the input has any TKKG content (`ShortName = tkkg` or `ContentId = TkkgSpotifyId`). When the gate is on and config or snapshot is invalid, the whole run fails before any network call. When off, nothing is read | **Amended (v0.3, D6):** kept in spirit. `TkkgRetriever.initialize`, called by `configureRetrievers`, loads and validates before any provider call; a bad config or snapshot fails the run first, exit 1, no files. No content gate (`needsTkkgSnapshot` deleted): every run needs the settings and makes the GET. Accepted by the user, may be revisited | §5.2 |
+| TS-16 | The snapshot is loaded once per run in `Program.fs` and shared by Amazon, Apple and the canonical source | **Amended (v0.3, D4):** loaded once into the memo in `TkkgRetriever` (`ConcurrentDictionary` + `Lazy`); `Program.fs` holds no snapshot | One GitHub read per run |
 | TS-17 | GitHub access: one GET on the Contents API, PAT in the per-request `Authorization` header only, 30 s timeout, no retry, base64 decode, UTF-8 strict | Proposed | Follows lnkto ADR-22, ADR-26, ADR-30 |
 | TS-18 | Files over 1 MB (`encoding: none`) are an error. The Contents API does not return them. Switching to the raw media type is a later change | Proposed | Stated limitation |
 | TS-19 | Canonical matcher conflicts (same provider id, different numbers) fail the build at startup. Matcher keyed by id string only; cross-provider numeric collisions accepted as a known risk | Proposed | §8.2 |
@@ -585,24 +578,21 @@ No other open items. Everything else in this document is decided or proposed.
 
 ### 15.4 YouTube TKKG arm
 
-- `Retrievers/YoutubeMusic.fs` gains the TKKG parameter, like `Amazon.fs`:
+- `Retrievers/YoutubeMusic.fs` gains a TKKG arm and a provider check, like `Amazon.fs` (v0.3: no `tkkg` parameter):
 
 ```fsharp
-let retriever (client: HttpClient) (tkkg: Result<Retrievers.Tkkg.TkkgSnapshot.TkkgRecord list, string>) (s: Inputs.Source) : ... =
+let retriever (client: HttpClient) (s: Inputs.Source) : ... =
     // provider check as in Amazon.fs, against Constants.YoutubeProviderName
     match s.ContentId with
     | Constants.DdfSpotifyId
     | Constants.DdfkSpotifyId -> DreiMetaDaten.retriever client s
-    | Constants.TkkgSpotifyId ->
-        TkkgRetriever.retrieve Ids.ProviderUrlIds.ProviderKind.YoutubeMusic tkkg s
-        |> Result.map (fun (artist, books) -> artist, AudiobookFilter.applySourceFilters s books)
-        |> Task.FromResult
+    | Constants.TkkgSpotifyId -> TkkgRetriever.retriever client s
     | _ -> failwith "... does not support any other content than DDF, DDFK & TKKG ..."
 ```
 
-- `Program.fs` (line 192, the retriever table) passes the shared `tkkgSnapshot` to the YouTube retriever, as §9.3 step 4 does for Amazon and Apple. The DDF path is unchanged.
+- `Program.fs` passes nothing TKKG-specific to the YouTube retriever. The DDF path is unchanged.
 - `UrlToOpen` is the stored browse URL, unchanged (§9.1). This is what makes the local YouTube Music app open the album.
-- The shared `AudiobookFilter.applySourceFilters` runs once, in the arm, and not inside `TkkgRetriever` (TS-07). DDF is still filtered only inside `DreiMetaDaten`.
+- The shared `AudiobookFilter.applySourceFilters` runs once, inside `TkkgRetriever.retrieveFrom` (v0.3, D3; TS-07 and TS-29 superseded). DDF is still filtered only inside `DreiMetaDaten`.
 
 ### 15.5 Canonical matcher
 
@@ -627,7 +617,7 @@ No live YouTube request in tests.
 |----|----------|--------|------|
 | TS-27 | Consumer requires the browse form for `youtube_music_url`; a playlist or other value is an error that fails the run (TS-14 rule) | Proposed | §15.2; lnkto ADR-51 |
 | TS-28 | YouTube provider id is the full `MPREb_…` token, prefix included; query ignored; `/playlist` form is `None` | Proposed | §15.3 |
-| TS-29 | YouTube TKKG arm mirrors Amazon and Apple: retrieve, then shared filter in the arm | Accepted | User decision 3 |
+| TS-29 | YouTube TKKG arm mirrors Amazon and Apple: retrieve, then shared filter in the arm | Accepted; filter location **superseded (v0.3, D3):** the arm is `TkkgRetriever.retriever client s` and the filter runs in `TkkgRetriever`. Reopening intended | User decision 3 |
 | TS-30 | Canonical matcher includes YouTube ids, with TS-19 conflict rule; no provider dimension | Accepted | User decision 3 |
 | TS-31 | Tools never fetch YouTube and never derive browse IDs; lnkto owns the conversion | Accepted | lnkto D2 |
 

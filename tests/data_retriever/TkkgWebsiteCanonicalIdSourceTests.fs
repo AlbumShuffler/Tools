@@ -23,11 +23,6 @@ let private okOf (result: Result<'a, 'e>) : 'a =
     | Ok value -> value
     | Error e -> failwith $"%A{e}"
 
-let private errorOf (result: Result<'a, 'e>) : 'e =
-    match result with
-    | Error e -> e
-    | Ok _ -> failwith "expected an error"
-
 let private fullRecord =
     tkkgRecord 241
         (Some "https://open.spotify.com/album/SPOT241")
@@ -87,18 +82,6 @@ let ``the same id on two different numbers is an error`` () =
     match TkkgWebsiteCanonicalIdSource.buildMatcher [ first; second ] with
     | Error message -> message.Contains("provider id DUP is used by records 1 and 2") |> should equal true
     | Ok _ -> failwith "expected an error"
-
-[<Fact>]
-let ``createCanonicalIdSource passes a snapshot error through`` () =
-    let result = TkkgWebsiteCanonicalIdSource.createCanonicalIdSource (Error "snapshot missing") |> fun t -> t.GetAwaiter().GetResult()
-    errorOf result |> should equal "snapshot missing"
-
-[<Fact>]
-let ``createCanonicalIdSource builds a matcher from the snapshot`` () =
-    let result = TkkgWebsiteCanonicalIdSource.createCanonicalIdSource (Ok [ fullRecord ]) |> fun t -> t.GetAwaiter().GetResult()
-    match result with
-    | Ok matcher -> matcher "SPOT241" |> should equal (Some (CanonicalId 241))
-    | Error e -> failwith e
 
 [<Fact>]
 let ``a youtube browse id maps to the record number`` () =

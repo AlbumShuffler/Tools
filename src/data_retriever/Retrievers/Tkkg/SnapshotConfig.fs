@@ -2,8 +2,6 @@ module KassettenWechsler.DataRetriever.Retrievers.Tkkg.SnapshotConfig
 
 open System
 open System.Text.RegularExpressions
-open KassettenWechsler.Shared
-open KassettenWechsler.DataRetriever
 
 [<Sealed>]
 type SecretToken(value: string) =
@@ -57,7 +55,7 @@ let load (lookup: string -> string option) : Result<GitHubSource, string list> =
         | [] -> None
         | missing ->
             let names = missing |> List.map fst |> String.concat ", "
-            Some $"TKKG source needs %s{tokenVariable} and %s{repoVariable} because the input contains TKKG content; missing: %s{names}"
+            Some $"TKKG source needs %s{tokenVariable} and %s{repoVariable}; missing: %s{names}"
 
     let repoError =
         match repo with
@@ -86,12 +84,3 @@ let load (lookup: string -> string option) : Result<GitHubSource, string list> =
 /// The process environment as a lookup for <c>load</c>. The only place that reads the TKKG settings.
 let environmentLookup (name: string) : string option =
     Environment.GetEnvironmentVariable name |> Option.ofObj
-
-
-/// <summary>
-/// The TKKG snapshot is needed when the input has TKKG content, either as the artist or as the TKKG Spotify source.
-/// </summary>
-let needsTkkgSnapshot (config: Inputs.Config) : bool =
-    config.Content |> List.exists (fun c ->
-        c.ShortName = Constants.TkkgShortname ||
-        c.Sources |> List.exists (fun s -> s.ContentId = Constants.TkkgSpotifyId))

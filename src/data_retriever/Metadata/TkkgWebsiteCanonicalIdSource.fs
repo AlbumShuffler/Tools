@@ -1,9 +1,11 @@
 module KassettenWechsler.DataRetriever.Metadata.TkkgWebsiteCanonicalIdSource
 
 open System
+open System.Net.Http
 open System.Threading.Tasks
 open FsToolkit.ErrorHandling
 open KassettenWechsler.DataRetriever.Ids
+open KassettenWechsler.DataRetriever.Retrievers
 open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 [<Literal>]
@@ -57,5 +59,11 @@ let buildMatcher (records: TkkgSnapshot.TkkgRecord list) : Result<CanonicalIdMat
             Ok (fun (input: string) -> Map.tryFind input lookup |> Option.map CanonicalId.create))
 
 
-let createCanonicalIdSource (snapshot: Result<TkkgSnapshot.TkkgRecord list, string>) : Task<Result<CanonicalIdMatcher, string>> =
-    Task.FromResult(snapshot |> Result.bind buildMatcher)
+/// <summary>
+/// Builds the matcher from the snapshot that <c>TkkgRetriever</c> loaded for this client.
+/// </summary>
+let createCanonicalIdSource (client: HttpClient) : Task<Result<CanonicalIdMatcher, string>> =
+    taskResult {
+        let! loaded = TkkgRetriever.getSnapshot client
+        return! buildMatcher loaded.Records
+    }

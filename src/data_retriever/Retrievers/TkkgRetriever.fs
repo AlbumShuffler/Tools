@@ -53,16 +53,6 @@ let private audiobooksOf (kind: ProviderUrlIds.ProviderKind) (records: TkkgSnaps
 
 
 /// <summary>
-/// Maps all records of the snapshot for one provider. Filters are applied by the caller.
-/// </summary>
-let retrieve (kind: ProviderUrlIds.ProviderKind) (snapshot: Result<TkkgSnapshot.TkkgRecord list, string>) (source: Inputs.Source)
-    : Result<Intermediate.Artist * Outputs.Audiobook list, string> =
-    snapshot
-    |> Result.bind (audiobooksOf kind)
-    |> Result.map (fun books -> source.ContentId |> createPredefinedTkkgArtist, books)
-
-
-/// <summary>
 /// Maps all records for one provider and applies the source filters (D3).
 /// </summary>
 let retrieveFrom (kind: ProviderUrlIds.ProviderKind) (records: TkkgSnapshot.TkkgRecord list) (source: Inputs.Source)
@@ -118,6 +108,7 @@ let getSnapshot : HttpClient -> Task<Result<Loaded, string>> =
 
 /// <summary>
 /// Loads and validates the snapshot before any provider call, so a bad config or snapshot fails the run first.
+/// Call it once per run.
 /// </summary>
 let initialize (client: HttpClient) : Task<Result<unit, string>> =
     getSnapshot client |> TaskResult.ignore

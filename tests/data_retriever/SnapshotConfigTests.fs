@@ -3,8 +3,6 @@ module SnapshotConfigTests
 open System
 open Xunit
 open FsUnit.Xunit
-open KassettenWechsler.Shared
-open KassettenWechsler.DataRetriever
 open KassettenWechsler.DataRetriever.Retrievers.Tkkg
 
 let private lookupOf (pairs: (string * string) list) (name: string) : string option =
@@ -43,6 +41,11 @@ let ``a missing token is reported by name and the message does not contain any v
     let text = String.Join("\n", errors)
     text.Contains("LINKFIRE_DATA_RETRIEVAL") |> should equal true
     text.Contains("missing: LINKFIRE_DATA_RETRIEVAL") |> should equal true
+
+[<Fact>]
+let ``missing settings give one message naming both variables`` () =
+    errorsOf (SnapshotConfig.load (lookupOf []))
+    |> should equal [ "TKKG source needs LINKFIRE_DATA_RETRIEVAL and LINKFIRE_GITHUB_REPO; missing: LINKFIRE_DATA_RETRIEVAL, LINKFIRE_GITHUB_REPO" ]
 
 [<Fact>]
 let ``the old token variable is not read`` () =
@@ -113,36 +116,6 @@ let ``the token is redacted in ToString`` () =
     config.Token.ToString().Contains(token) |> should equal false
     config.Token.Value |> should equal token
 
-
-let private source (contentId: string) : Inputs.Source =
-    { ProviderId = "amazon"; ContentId = contentId; Type = "album"; IgnoreIds = []; ItemNameFilter = [] }
-
-let private content (shortName: string) (sources: Inputs.Source list) : Inputs.Content =
-    { ShortName = shortName
-      Priority = 1
-      Icon = ""
-      CoverCenterX = 0
-      CoverCenterY = 0
-      AltCoverCenterX = None
-      AltCoverCenterY = None
-      CoverColorA = ""
-      CoverColorB = ""
-      Sources = sources }
-
-let private configWith (contents: Inputs.Content list) : Inputs.Config =
-    { Providers = []; Content = contents }
-
-[<Fact>]
-let ``the gate is on for a tkkg shortname`` () =
-    SnapshotConfig.needsTkkgSnapshot (configWith [ content Constants.TkkgShortname [ source Constants.DdfSpotifyId ] ]) |> should equal true
-
-[<Fact>]
-let ``the gate is on for the tkkg spotify content id under another shortname`` () =
-    SnapshotConfig.needsTkkgSnapshot (configWith [ content "other" [ source Constants.TkkgSpotifyId ] ]) |> should equal true
-
-[<Fact>]
-let ``the gate is off when the input has no tkkg content`` () =
-    SnapshotConfig.needsTkkgSnapshot (configWith [ content Constants.DdfShortname [ source Constants.DdfSpotifyId ] ]) |> should equal false
 
 [<Fact>]
 let ``a trailing newline in the token is trimmed before use`` () =
