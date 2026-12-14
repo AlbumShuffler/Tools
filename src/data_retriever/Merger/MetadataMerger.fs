@@ -1,8 +1,8 @@
-module AlbumShuffler.DataRetriever.Merger.MetadataMerger
+module KassettenWechsler.DataRetriever.Merger.MetadataMerger
 
 open System
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 open FsToolkit.ErrorHandling
 open System.Text.Json
 open Spectre.Console

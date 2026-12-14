@@ -8,9 +8,16 @@
   <ItemGroup>
     <Compile Include="Constants.fs" />
     <Compile Include="Ids\CanonicalId.fs" />
+    <Compile Include="Ids\ProviderUrlIds.fs" />
     <Compile Include="Retrievers\RetrieverIds.fs" />
     <Compile Include="Retrievers\Retrievers.fs" />
+    <Compile Include="Retrievers\AudiobookFilter.fs" />
     <Compile Include="Retrievers\DreiMetaDaten.fs" />
+    <Compile Include="Retrievers\Tkkg\SnapshotConfig.fs" />
+    <Compile Include="Retrievers\Tkkg\GitHubContents.fs" />
+    <Compile Include="Retrievers\Tkkg\TkkgSnapshot.fs" />
+    <Compile Include="Retrievers\Tkkg\TkkgEpisodes.fs" />
+    <Compile Include="Retrievers\Tkkg\LossGuard.fs" />
     <Compile Include="Retrievers\TkkgRetriever.fs" />
     <Compile Include="Retrievers\Amazon.fs" />
     <Compile Include="Retrievers\Apple.fs" />
@@ -32,7 +39,6 @@
   <ItemGroup>
     <PackageReference Include="Argu" Version="6.2.5" />
     <PackageReference Include="FSharp.Control.TaskSeq" Version="1.1.1" />
-    <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
     <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.8" />
     <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
     <PackageReference Include="SpotifyAPI.Web" Version="7.4.2" />
@@ -46,7 +52,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\shared\AlbumShuffler.Shared.fsproj" />
+    <ProjectReference Include="..\shared\KassettenWechsler.Shared.fsproj" />
   </ItemGroup>
 
 </Project>

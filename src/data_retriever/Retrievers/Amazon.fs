@@ -1,9 +1,9 @@
-module AlbumShuffler.DataRetriever.Retrievers.Amazon
+module KassettenWechsler.DataRetriever.Retrievers.Amazon
 
 open System.Threading.Tasks
 open System.Net.Http
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 
 let retriever (client: HttpClient) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
     if not <| System.String.Equals(s.ProviderId, Constants.AmazonProviderName, System.StringComparison.InvariantCultureIgnoreCase) then

@@ -1,4 +1,4 @@
-module AlbumShuffler.Shared.Outputs
+module KassettenWechsler.Shared.Outputs
 
 /// <summary>
 /// Generic image class

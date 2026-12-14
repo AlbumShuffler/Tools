@@ -7,6 +7,15 @@
 
   <ItemGroup>
     <Compile Include="Tests.fs" />
+    <Compile Include="ProviderUrlIdsTests.fs" />
+    <Compile Include="TkkgSnapshotTests.fs" />
+    <Compile Include="TkkgEpisodesTests.fs" />
+    <Compile Include="LossGuardTests.fs" />
+    <Compile Include="SnapshotConfigTests.fs" />
+    <Compile Include="GitHubContentsTests.fs" />
+    <Compile Include="AudiobookFilterTests.fs" />
+    <Compile Include="TkkgRetrieverTests.fs" />
+    <Compile Include="TkkgWebsiteCanonicalIdSourceTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -18,8 +27,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\data_retriever\AlbumShuffler.DataRetriever.fsproj" />
-    <ProjectReference Include="..\..\src\shared\AlbumShuffler.Shared.fsproj" />
+    <ProjectReference Include="..\..\src\data_retriever\KassettenWechsler.DataRetriever.fsproj" />
+    <ProjectReference Include="..\..\src\shared\KassettenWechsler.Shared.fsproj" />
   </ItemGroup>
 
 </Project>

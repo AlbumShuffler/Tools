@@ -19,7 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\shared\AlbumShuffler.Shared.fsproj" />
+    <ProjectReference Include="..\shared\KassettenWechsler.Shared.fsproj" />
   </ItemGroup>
 
 </Project>

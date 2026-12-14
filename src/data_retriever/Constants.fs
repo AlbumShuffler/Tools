@@ -1,4 +1,4 @@
-module AlbumShuffler.DataRetriever.Constants
+module KassettenWechsler.DataRetriever.Constants
 
 [<Literal>]
 let ExternalSuffix = "_ext"

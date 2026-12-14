@@ -1,7 +1,7 @@
 /// <summary>
 /// Contains intermediate types that are neither used as in- or outputs
 /// </summary>
-module AlbumShuffler.Shared.Intermediate
+module KassettenWechsler.Shared.Intermediate
 
 type Artist = {
     Id: string

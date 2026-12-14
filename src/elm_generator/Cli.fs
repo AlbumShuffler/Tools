@@ -1,4 +1,4 @@
-module AlbumShuffler.ElmGenerator.Cli
+module KassettenWechsler.ElmGenerator.Cli
 
 type CommandLineArguments = {
     InputFolder: string

@@ -1,12 +1,16 @@
-module AlbumShuffler.DataRetriever.Retrievers.YoutubeMusic
+module KassettenWechsler.DataRetriever.Retrievers.YoutubeMusic
 
 open System.Threading.Tasks
 open System.Net.Http
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 
 let retriever (client: HttpClient) (s: Inputs.Source) : Task<Result<Intermediate.Artist * Outputs.Audiobook list, string>> =
+    if not <| System.String.Equals(s.ProviderId, Constants.YoutubeProviderName, System.StringComparison.InvariantCultureIgnoreCase) then
+        failwith $"YouTube Music provider was given a non-YouTube source, got '%s{s.ProviderId}' instead"
+
     match s.ContentId with
     | Constants.DdfSpotifyId
     | Constants.DdfkSpotifyId -> DreiMetaDaten.retriever client s
-    | _ -> failwith $"Provider %s{s.ProviderId} does not support any other content than DDF & DDFK. Got '%s{s.ContentId}' instead"
+    | Constants.TkkgSpotifyId -> TkkgRetriever.retriever client s
+    | _ -> failwith $"Provider %s{s.ProviderId} does not support any other content than DDF, DDFK & TKKG. Got '%s{s.ContentId}' instead"

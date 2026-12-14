@@ -1,4 +1,4 @@
-module AlbumShuffler.DreiMetadaten.Shared
+module KassettenWechsler.DreiMetadaten.Shared
 
 type DmdAudbiobook = {
     DatabaseId: int

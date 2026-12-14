@@ -1,10 +1,10 @@
-module AlbumShuffler.DataRetriever.Metadata.DmdCanonicalIdSource
+module KassettenWechsler.DataRetriever.Metadata.DmdCanonicalIdSource
 
 open System.Net.Http
 open System.Threading.Tasks
 open FsToolkit.ErrorHandling
-open AlbumShuffler.DataRetriever.Retrievers
-open AlbumShuffler.DataRetriever.Ids
+open KassettenWechsler.DataRetriever.Retrievers
+open KassettenWechsler.DataRetriever.Ids
 
 [<Literal>]
 let identifier = "dmd"
@@ -14,7 +14,7 @@ let (=?=) (s: string) (opt: string option) =
     | Some value -> s = value
     | None -> false
 
-let toCanonicalId (ids: DreiMetaDaten.Ids list) (input: string) : AlbumShuffler.DataRetriever.Ids.CanonicalId option =
+let toCanonicalId (ids: DreiMetaDaten.Ids list) (input: string) : KassettenWechsler.DataRetriever.Ids.CanonicalId option =
     let doesMatchAnyId (m: DreiMetaDaten.Ids) =
         input =?= m.AmazonMusic ||
         input =?= m.AppleMusic ||

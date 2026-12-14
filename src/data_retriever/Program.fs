@@ -4,8 +4,8 @@ open System
 open System.IO
 open System.Net.Http
 open System.Threading.Tasks
-open AlbumShuffler.Shared
-open AlbumShuffler.DataRetriever
+open KassettenWechsler.Shared
+open KassettenWechsler.DataRetriever
 open FsToolkit.ErrorHandling
 open Spectre.Console
 
@@ -24,7 +24,7 @@ type IntermediateRetrieverResult = {
 type MetadataConfig = {
     CanonicalIdSources: Map<string, string>
     // TODO: Replace with some "non-DTO"
-    Merges: AlbumShuffler.DataRetriever.Merger.MetadataMerger.MergerDto list
+    Merges: KassettenWechsler.DataRetriever.Merger.MetadataMerger.MergerDto list
 }
 
 /// <summary>
@@ -51,7 +51,7 @@ let readFileContent (filePath: string) : Result<string, string> =
 /// </returns>
 let parseInput (json: string) : Result<Inputs.Config, string> =
     try
-        let config = AlbumShuffler.Shared.Json.deserialize<Inputs.Config>(json)
+        let config = KassettenWechsler.Shared.Json.deserialize<Inputs.Config>(json)
         // TODO: add a validation at some point?
         if obj.ReferenceEquals(config, null) then Error "Deserialization returned null."
         else Ok config
@@ -61,7 +61,7 @@ let parseInput (json: string) : Result<Inputs.Config, string> =
 
 let parseMetadataInput (json: string) : Result<MetadataConfig, string> =
     try
-        let config = AlbumShuffler.Shared.Json.deserialize<MetadataConfig>(json)
+        let config = KassettenWechsler.Shared.Json.deserialize<MetadataConfig>(json)
         // TODO: add a validation at some point?
         if obj.ReferenceEquals(config, null) then Error "Deserialization returned null."
         else Ok config
@@ -137,24 +137,28 @@ let operate creationDate (retrievers: Map<string, Retrievers.Retrievers.Retrieve
     }
     
 
-let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig)= 
-    let retrieverArray : (string * Retrievers.Retrievers.Retriever) array =
-        [|
-        Constants.AmazonProviderName, Retrievers.Amazon.retriever client
-        Constants.AppleProviderName, Retrievers.Apple.retriever client
-        Constants.DeezerProviderName, Retrievers.Deezer.retriever client
-        Constants.SpotifyProviderName, Retrievers.Spotify.retriever { ClientId = spotify.ClientId; ClientSecret = spotify.ClientSecret }
-        Constants.TidalProviderName, Retrievers.Tidal.retriever client { ClientId = tidal.ClientId; ClientSecret = tidal.ClientSecret }
-        Constants.YoutubeProviderName, Retrievers.YoutubeMusic.retriever client
-        |]
-    retrieverArray |> Map.ofArray
+let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.SpotifyConfig) (tidal: Retrievers.Tidal.TidalConfig)
+    : Task<Result<Map<string, Retrievers.Retrievers.Retriever>, string>> =
+    taskResult {
+        do! Retrievers.TkkgRetriever.initialize client
+        let retrieverArray : (string * Retrievers.Retrievers.Retriever) array =
+            [|
+            Constants.AmazonProviderName, Retrievers.Amazon.retriever client
+            Constants.AppleProviderName, Retrievers.Apple.retriever client
+            Constants.DeezerProviderName, Retrievers.Deezer.retriever client
+            Constants.SpotifyProviderName, Retrievers.Spotify.retriever { ClientId = spotify.ClientId; ClientSecret = spotify.ClientSecret }
+            Constants.TidalProviderName, Retrievers.Tidal.retriever client { ClientId = tidal.ClientId; ClientSecret = tidal.ClientSecret }
+            Constants.YoutubeProviderName, Retrievers.YoutubeMusic.retriever client
+            |]
+        return retrieverArray |> Map.ofArray
+    }
 
 
 let configureCanonicalIdSources (client: HttpClient) : Map<string, Task<Result<Metadata.CanonicalIdMatcher, string>>> =
     let metadataArray : (string * Task<Result<Metadata.CanonicalIdMatcher, string>>) array =
         [|
         Metadata.DmdCanonicalIdSource.identifier, Metadata.DmdCanonicalIdSource.createCanonicalIdSource client
-        Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource ()
+        Metadata.TkkgWebsiteCanonicalIdSource.identifier, Metadata.TkkgWebsiteCanonicalIdSource.createCanonicalIdSource client
         |]
     metadataArray |> Map.ofArray
 
@@ -169,7 +173,7 @@ let writeToOutputFiles (outputFolder: string) (outputs: Outputs.Output list) : R
         outputs
         |> List.iter (fun output ->
             let filePath = Path.Combine(outputFolder, $"{output.Provider.Id}.json")
-            let serialized = AlbumShuffler.Shared.Json.serialize output
+            let serialized = KassettenWechsler.Shared.Json.serialize output
             File.WriteAllText(filePath, serialized))
         Ok ()
     with
@@ -290,7 +294,7 @@ let main args =
     (taskResult {
         do "Trying to get cli arguments" |> writeInfo
         let! config = args |> Cli.fromCliArgument |> Result.mapError List.singleton
-        let retrievers = configureRetrievers httpClient config.SpotifyConfig config.TidalConfig
+        let! retrievers = configureRetrievers httpClient config.SpotifyConfig config.TidalConfig |> TaskResult.mapError List.singleton
         do writeOk ()
         
         do "Trying to read source input file" |> writeInfo

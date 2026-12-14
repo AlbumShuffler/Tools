@@ -1,6 +1,6 @@
-module AlbumShuffler.ElmGenerator.ArtistsWithAlbums
+module KassettenWechsler.ElmGenerator.ArtistsWithAlbums
 
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 type OutputPair = {
     ArtistInfo: Outputs.ArtistInfo

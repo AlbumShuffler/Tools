@@ -10,7 +10,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\data_retriever\AlbumShuffler.DataRetriever.fsproj" />
+    <ProjectReference Include="..\data_retriever\KassettenWechsler.DataRetriever.fsproj" />
   </ItemGroup>
 
   <ItemGroup>

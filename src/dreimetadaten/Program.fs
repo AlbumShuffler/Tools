@@ -1,6 +1,6 @@
 ﻿open System
 
-open AlbumShuffler.DreiMetadaten
+open KassettenWechsler.DreiMetadaten
 
 
 /// <summary>

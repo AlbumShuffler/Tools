@@ -1,4 +1,4 @@
-module AlbumShuffler.DataRetriever.Retrievers.Deezer
+module KassettenWechsler.DataRetriever.Retrievers.Deezer
 
 open System
 open System.Net.Http
@@ -7,7 +7,7 @@ open System.Text.RegularExpressions
 open System.Threading.Tasks
 open System.Web
 open FsToolkit.ErrorHandling
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 
 module RetrievalResults =

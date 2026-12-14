@@ -1,4 +1,4 @@
-namespace AlbumShuffler.DataRetriever.Metadata
+namespace KassettenWechsler.DataRetriever.Metadata
 
 open System.Text.Json
 
@@ -12,7 +12,7 @@ open System.Text.Json
 /// basically zero we ignore this for now. A "correct" implementation would need to take the shortname of the
 /// content into account.
 /// </remarks>
-type CanonicalIdMatcher = string -> AlbumShuffler.DataRetriever.Ids.CanonicalId option
+type CanonicalIdMatcher = string -> KassettenWechsler.DataRetriever.Ids.CanonicalId option
 
 /// <summary>
 /// Describes a collection of <see cref="CanonicalIdMatcher"/>s. The key of this map is the short name of the artist
@@ -25,7 +25,7 @@ module CanonicalIdSource =
         doc
             .RootElement
             .GetProperty("canonicalIdSource")
-            .Deserialize<Map<string, string>>(AlbumShuffler.Shared.Json.serializerOptions)
+            .Deserialize<Map<string, string>>(KassettenWechsler.Shared.Json.serializerOptions)
 
 
     /// <summary>

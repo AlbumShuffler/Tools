@@ -1,4 +1,4 @@
-module AlbumShuffler.Shared.Json
+module KassettenWechsler.Shared.Json
 
 open System.Text.Json
 open System.Text.Json.Serialization

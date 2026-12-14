@@ -1,6 +1,6 @@
-module AlbumShuffler.ElmGenerator.ProviderStorages
+module KassettenWechsler.ElmGenerator.ProviderStorages
 
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 type TemplateData = {
     Providers: Outputs.Provider seq

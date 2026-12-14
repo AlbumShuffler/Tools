@@ -1,9 +1,9 @@
-module AlbumShuffler.DataRetriever.Retrievers.Spotify
+module KassettenWechsler.DataRetriever.Retrievers.Spotify
 
 open System
 open System.Net.Http
 open System.Threading.Tasks
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 open FsToolkit.ErrorHandling
 open SpotifyAPI.Web
 
@@ -66,20 +66,6 @@ let mapSimpleAlbumToItemOutput (album: SimpleAlbum) : Outputs.Audiobook =
         Description = None
     }
     
-
-/// <summary>
-/// Removes all items from the list that should be excluded according to the filters
-/// </summary>
-/// <param name="idsToIgnore">Ids to discard</param>
-/// <param name="titlesToIgnore">List of strings, each item that contains any of the strings in its name will be removed</param>
-/// <param name="items">Items to filter</param>
-let filterItems (idsToIgnore: string list) (titlesToIgnore: string list) (items: Outputs.Audiobook list) =
-    items
-    |> List.where (fun album ->
-            (idsToIgnore |> List.contains album.Id = false) &&
-            (not <| (titlesToIgnore |> List.exists (fun toIgnore -> album.Name.Contains(toIgnore))))
-        )
-
 
 let createSpotifyClient clientId clientSecret : TaskResult<SpotifyClient, string> =
     taskResult {
@@ -183,7 +169,7 @@ let retrieveDataForPlaylist (client: SpotifyClient) (source: Inputs.Source) : Ta
 
             let albums = playlistTracks |> List.map _.Album |> List.distinctBy _.Id
             let mappedAlbums = albums |> List.map mapSimpleAlbumToItemOutput
-            let filteredAlbums = mappedAlbums |> (filterItems source.IgnoreIds source.ItemNameFilter)
+            let filteredAlbums = mappedAlbums |> AudiobookFilter.applySourceFilters source
             return
                 { Intermediate.Artist.Id = playlist.Id; Intermediate.Artist.Name = playlist.Name; Intermediate.Artist.Images = playlist.Images |> List.ofSeq |> List.map mapSpotifyImageToImage },
                 filteredAlbums
@@ -207,7 +193,7 @@ let retrieveDataForShow (client: SpotifyClient) (source: Inputs.Source) : Task<R
                             Outputs.Audiobook.Images = episode.Images |> Seq.map mapSpotifyImageToImage |> List.ofSeq
                             Outputs.Audiobook.Description = None
                         })
-                    |> filterItems source.IgnoreIds source.ItemNameFilter
+                    |> AudiobookFilter.applySourceFilters source
             return
                 { Intermediate.Artist.Id = show.Id; Intermediate.Artist.Name = show.Name; Intermediate.Artist.Images = show.Images |> List.ofSeq |> List.map mapSpotifyImageToImage },
                 filteredEpisodes
@@ -233,9 +219,9 @@ let retrieveDataForArtist (client: SpotifyClient) (source: Inputs.Source) : Task
         let filteredAlbums =
             allAlbums
             |> List.map mapSimpleAlbumToItemOutput
-            |> filterItems source.IgnoreIds source.ItemNameFilter
-        
-        return 
+            |> AudiobookFilter.applySourceFilters source
+
+        return
             mappedArtist,
             filteredAlbums
     }

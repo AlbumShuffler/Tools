@@ -4,7 +4,7 @@ open System
 open System.Threading.Tasks
 open Xunit
 open FsUnit.Xunit
-open AlbumShuffler.DataRetriever.Ids
+open KassettenWechsler.DataRetriever.Ids
 
 [<Fact>]
 let ``initRequiredCanonicalIdSources`` () =

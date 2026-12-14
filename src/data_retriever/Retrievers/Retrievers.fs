@@ -1,7 +1,7 @@
-module AlbumShuffler.DataRetriever.Retrievers.Retrievers
+module KassettenWechsler.DataRetriever.Retrievers.Retrievers
 
 open System.Threading.Tasks
-open AlbumShuffler.Shared
+open KassettenWechsler.Shared
 
 
 /// <summary>

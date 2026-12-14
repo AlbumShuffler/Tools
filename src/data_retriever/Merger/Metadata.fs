@@ -1,3 +1,3 @@
-module AlbumShuffler.DataRetriever.Merger.Metadata
+module KassettenWechsler.DataRetriever.Merger.Metadata
 
 
