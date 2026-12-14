@@ -83,6 +83,11 @@ let load (lookup: string -> string option) : Result<GitHubSource, string list> =
     | _ -> Error errors
 
 
+/// The process environment as a lookup for <c>load</c>. The only place that reads the TKKG settings.
+let environmentLookup (name: string) : string option =
+    Environment.GetEnvironmentVariable name |> Option.ofObj
+
+
 /// <summary>
 /// The TKKG snapshot is needed when the input has TKKG content, either as the artist or as the TKKG Spotify source.
 /// </summary>
