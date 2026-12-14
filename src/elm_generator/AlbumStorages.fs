@@ -12,12 +12,15 @@ type UnwrappedAudiobook = {
     Description: string
 }
 
+/// Escapes text for an Elm string literal: backslashes first, then double quotes.
+/// Inside the triple-quoted literal of the template, an unescaped backslash is a compile error
+/// and a trailing quote would end the literal early.
+let escapeForElmString (text: string) =
+    text.Replace("\\", "\\\\").Replace("\"", "\\\"")
+
 let audiobookToUnwrapped (b: Outputs.Audiobook) : UnwrappedAudiobook =
-    let descriptions =
-        match b.Description with
-        | None -> null
-        | Some d -> d
-    { Id = b.Id; Name = b.Name; UrlToOpen = b.UrlToOpen; Images = b.Images; Description = descriptions }
+    let description = b.Description |> Option.map escapeForElmString |> Option.toObj
+    { Id = b.Id; Name = b.Name; UrlToOpen = b.UrlToOpen; Images = b.Images; Description = description }
 
 type OutputTriple = {
     CreationDate: DateTime
