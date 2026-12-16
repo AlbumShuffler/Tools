@@ -150,7 +150,7 @@ let configureRetrievers (client: HttpClient) (spotify: Retrievers.Spotify.Spotif
             Constants.TidalProviderName, Retrievers.Tidal.retriever client { ClientId = tidal.ClientId; ClientSecret = tidal.ClientSecret }
             Constants.YoutubeProviderName, Retrievers.YoutubeMusic.retriever client
             |]
-        return retrieverArray |> Map.ofArray
+        return retrieverArray |> Map.ofArray |> Map.map (fun _ r -> Retrievers.DuplicateTitles.withoutDuplicateTitles r)
     }
 
 

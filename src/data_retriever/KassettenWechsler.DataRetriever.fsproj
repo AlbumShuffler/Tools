@@ -12,6 +12,7 @@
     <Compile Include="Retrievers\RetrieverIds.fs" />
     <Compile Include="Retrievers\Retrievers.fs" />
     <Compile Include="Retrievers\AudiobookFilter.fs" />
+    <Compile Include="Retrievers\DuplicateTitles.fs" />
     <Compile Include="Retrievers\DreiMetaDaten.fs" />
     <Compile Include="Retrievers\Tkkg\SnapshotConfig.fs" />
     <Compile Include="Retrievers\Tkkg\GitHubContents.fs" />

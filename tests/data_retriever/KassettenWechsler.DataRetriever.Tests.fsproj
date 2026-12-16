@@ -16,6 +16,7 @@
     <Compile Include="AudiobookFilterTests.fs" />
     <Compile Include="TkkgRetrieverTests.fs" />
     <Compile Include="TkkgWebsiteCanonicalIdSourceTests.fs" />
+    <Compile Include="DuplicateTitlesTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
